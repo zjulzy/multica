@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import { P4Dock } from "./p4-dock";
+import { useP4LayoutStore } from "./p4-layout-store";
 
 const routeState = vi.hoisted(() => ({ pathname: "/ws/issues/ZGA-6594" }));
 vi.mock("@/stores/rendered-route-store", () => ({ useRenderedRouteStore: Object.assign((selector: (s: { pathname: string }) => unknown) => selector(routeState), { getState: () => routeState }) }));
@@ -21,11 +22,23 @@ function renderDock() {
 describe("P4 dock", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    useP4LayoutStore.getState().reset();
     routeState.pathname = "/ws/issues/ZGA-6594";
     Object.assign(window, { desktopAPI: { p4IssueChanges: vi.fn().mockResolvedValue([change]), p4ChangeFiles: vi.fn().mockResolvedValue([file]), p4FileDiff: vi.fn().mockResolvedValue("--- old\n+++ new\n+code"), p4RevertFile: vi.fn().mockResolvedValue(false) } });
     vi.spyOn(api, "listAgents").mockResolvedValue([{ id: agentId, name: "[lizeyu] 助手", owner_id: "me", archived_at: null, runtime_id: "runtime", permission_mode: "private", invocation_targets: [] }] as never);
     vi.spyOn(api, "listMembers").mockResolvedValue([{ user_id: "me", role: "member" }] as never);
     vi.spyOn(api, "listTasksByIssue").mockResolvedValue([{ issue_id: "issue-1", agent_id: agentId, created_at: "2026-11-26T00:00:00Z" }] as never);
+  });
+  it("resizes both lists and allows collapsing and restoring them", async () => {
+    renderDock();
+    await screen.findByText("CL 123");
+    fireEvent.keyDown(screen.getByRole("separator", { name: "调整 CL 列表宽度" }), { key: "ArrowRight" });
+    fireEvent.keyDown(screen.getByRole("separator", { name: "调整文件列表宽度" }), { key: "ArrowLeft" });
+    expect(useP4LayoutStore.getState()).toMatchObject({ clWidth: 210, fileWidth: 190 });
+    fireEvent.click(screen.getByRole("button", { name: "收起列表" }));
+    expect(screen.queryByRole("region", { name: "关联 CL" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "展开列表" }));
+    expect(screen.getByRole("region", { name: "关联 CL" })).toBeInTheDocument();
   });
   it("opens file search from the file list without triggering page search", async () => {
     const pageListener = vi.fn();
@@ -120,7 +133,8 @@ describe("P4 dock", () => {
     fireEvent.click(await screen.findByText("file.cs"));
     const diff = await screen.findByRole("region", { name: "Diff" });
     expect(container.querySelector(".p4-dock")).toHaveClass("min-w-0");
-    expect(screen.getByRole("region", { name: "代码差异" })).toHaveClass("min-w-0");
+    expect(screen.getByRole("region", { name: "代码差异" })).toHaveClass("min-w-[280px]");
+    expect(screen.getByRole("region", { name: "代码差异" }).parentElement).toHaveClass("overflow-x-auto");
     expect(diff).toHaveClass("min-w-0");
   });
 });

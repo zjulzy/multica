@@ -158,6 +158,7 @@ export function DesktopInboxDockLayout({
   const setInboxDockSize = useDesktopPrefsStore((state) => state.setInboxDockSize);
   const motionEnabled = useDesktopPrefsStore((state) => state.interfaceMotionEnabled);
   const [animating, setAnimating] = useState(false);
+  const [p4Maximized, setP4Maximized] = useState(false);
   const [motionPhase, setMotionPhase] = useState<"opening" | "closing" | null>(null);
   const [motionStart, setMotionStart] = useState<string | null>(null);
   const [frozenInboxHeight, setFrozenInboxHeight] = useState<number | null>(null);
@@ -228,10 +229,23 @@ export function DesktopInboxDockLayout({
   const initialDockSizeRef = useRef(`${inboxDockSize}%`);
   const inboxDockSizeRef = useRef(inboxDockSize);
   inboxDockSizeRef.current = inboxDockSize;
+  const p4IsMaximized = p4Maximized && inboxDockOpen && effectiveTab === "p4";
+  const wasP4Maximized = useRef(false);
+  useEffect(() => {
+    if (p4IsMaximized) {
+      dockPanelRef.current?.resize("100%");
+      wasP4Maximized.current = true;
+    } else if (wasP4Maximized.current) {
+      wasP4Maximized.current = false;
+      if (inboxDockOpen) dockPanelRef.current?.resize(`${inboxDockSizeRef.current}%`);
+      if (p4Maximized) setP4Maximized(false);
+    }
+  }, [dockPanelRef, p4IsMaximized, inboxDockOpen, p4Maximized]);
 
   useEffect(() => {
     if (!enabled || !workspaceId) return;
     if (inboxDockOpen) {
+      if (p4IsMaximized) return;
       const panel = dockPanelRef.current;
       const size = panel?.getSize();
       // The visual height can still be at the collapsed boundary even when
@@ -245,7 +259,7 @@ export function DesktopInboxDockLayout({
     } else {
       dockPanelRef.current?.collapse();
     }
-  }, [dockPanelRef, enabled, inboxDockOpen, workspaceId]);
+  }, [dockPanelRef, enabled, inboxDockOpen, workspaceId, p4IsMaximized]);
 
   const handleDockResize = useCallback(
     (size: PanelSize, _id: string | number | undefined, previousSize: PanelSize | undefined) => {
@@ -317,8 +331,8 @@ export function DesktopInboxDockLayout({
       className="h-full min-h-0 [&:has([data-separator=active])_*]:!cursor-row-resize [&:has([data-separator=active])]:!cursor-row-resize"
       onLayoutChanged={handleLayoutChanged}
     >
-      <ResizablePanel id="content" defaultSize="62%" minSize="30%" />
-      <ResizableHandle elementRef={resizeHandleRef} className="pointer-events-auto cursor-row-resize" onPointerDownCapture={(event) => { if (event.button === 0) beginUserResize({ kind: "pointer", id: event.pointerId }); }} onKeyDownCapture={(event) => {
+      <ResizablePanel id="content" defaultSize="62%" minSize={p4IsMaximized ? "0%" : "30%"} />
+      <ResizableHandle elementRef={resizeHandleRef} className={p4IsMaximized ? "hidden" : "pointer-events-auto cursor-row-resize"} onPointerDownCapture={(event) => { if (event.button === 0) beginUserResize({ kind: "pointer", id: event.pointerId }); }} onKeyDownCapture={(event) => {
         if (["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) beginUserResize({ kind: "keyboard", key: event.key });
       }} />
       <ResizablePanel
@@ -327,7 +341,7 @@ export function DesktopInboxDockLayout({
         panelRef={dockPanelRef}
         defaultSize={initialDockSizeRef.current}
         minSize={DOCK_COLLAPSED_SIZE}
-        maxSize="70%"
+        maxSize={p4IsMaximized ? "100%" : "70%"}
         collapsedSize={DOCK_COLLAPSED_SIZE}
         collapsible
         onResize={handleDockResize}
@@ -340,7 +354,7 @@ export function DesktopInboxDockLayout({
           onRequestHandled={onRequestHandled}
           open={inboxDockOpen && effectiveTab === "inbox"}
           dockContentVisible={effectiveTab === "inbox" && (inboxDockOpen || animating)}
-          dockContentReplacement={(inboxDockOpen || animating) && effectiveTab === "p4" ? <div inert={!inboxDockOpen || undefined} aria-hidden={!inboxDockOpen || undefined} className="flex min-h-0 min-w-0 flex-1 bg-background"><P4Dock workspaceId={workspaceId} /></div> : (inboxDockOpen || animating) && effectiveTab === "agents" ? <div inert={!inboxDockOpen || undefined} aria-hidden={!inboxDockOpen || undefined} className="min-h-0 flex-1 bg-background"><AgentDock key={workspaceId} workspaceId={workspaceId} requestedAgent={agentRequest?.workspaceId === workspaceId ? agentRequest : selectedAgent} /></div> : (inboxDockOpen || animating) && effectiveTab === "chat" && workspaceSlug ? <div inert={!chatVisible || undefined} aria-hidden={!chatVisible || undefined} className="flex min-h-0 flex-1 bg-background"><ChatDockSurface key={workspaceSlug} workspaceId={workspaceId} workspaceSlug={workspaceSlug} path={chatPath} onPathChange={changeChatPath} visible={chatVisible} validateSession={chatLocation?.workspaceSlug === workspaceSlug && !!chatLocation.validateSession} validationId={chatLocation?.requestId} onValidated={markChatValidated} /></div> : null}
+          dockContentReplacement={(inboxDockOpen || animating) && effectiveTab === "p4" ? <div inert={!inboxDockOpen || undefined} aria-hidden={!inboxDockOpen || undefined} className="flex min-h-0 min-w-0 flex-1 bg-background"><P4Dock workspaceId={workspaceId} maximized={p4IsMaximized} onToggleMaximize={() => { stopDockMotion(); userResizingRef.current = false; setP4Maximized((current) => !current); }} /></div> : (inboxDockOpen || animating) && effectiveTab === "agents" ? <div inert={!inboxDockOpen || undefined} aria-hidden={!inboxDockOpen || undefined} className="min-h-0 flex-1 bg-background"><AgentDock key={workspaceId} workspaceId={workspaceId} requestedAgent={agentRequest?.workspaceId === workspaceId ? agentRequest : selectedAgent} /></div> : (inboxDockOpen || animating) && effectiveTab === "chat" && workspaceSlug ? <div inert={!chatVisible || undefined} aria-hidden={!chatVisible || undefined} className="flex min-h-0 flex-1 bg-background"><ChatDockSurface key={workspaceSlug} workspaceId={workspaceId} workspaceSlug={workspaceSlug} path={chatPath} onPathChange={changeChatPath} visible={chatVisible} validateSession={chatLocation?.workspaceSlug === workspaceSlug && !!chatLocation.validateSession} validationId={chatLocation?.requestId} onValidated={markChatValidated} /></div> : null}
           dockTabAction={<><button type="button" aria-expanded={inboxDockOpen && effectiveTab === "agents"} onClick={() => {
             if (inboxDockOpen && effectiveTab === "agents") {
               toggleDock();

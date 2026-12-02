@@ -168,6 +168,7 @@ const translations = {
 };
 
 vi.mock("./agent-dock", () => ({ AgentDock: ({ requestedAgent }: { requestedAgent: { agentId: string } | null }) => <div data-testid="agent-dock">{requestedAgent?.agentId}</div> }));
+vi.mock("./p4-dock", () => ({ P4Dock: ({ maximized, onToggleMaximize }: { maximized: boolean; onToggleMaximize?: () => void }) => <button type="button" onClick={onToggleMaximize}>{maximized ? "还原底栏" : "放大对照"}</button> }));
 vi.mock("./chat-dock-surface", () => ({ ChatDockSurface: ({ visible, path }: { visible: boolean; path: string }) => <div data-testid="chat-dock" data-visible={String(visible)} data-path={path} /> }));
 vi.mock("./chat-dock-tab", () => ({ ChatDockTab: ({ onClick }: { onClick: () => void }) => <button onClick={onClick}>Chat</button> }));
 vi.mock("@multica/views/chat", () => ({ ChatDockVisibilityProvider: ({ children }: { children: ReactNode }) => <>{children}</> }));
@@ -214,6 +215,28 @@ describe("DesktopInboxDockLayout", () => {
     panelApi.isCollapsed.mockReturnValue(true);
     panelApi.getSize.mockReturnValue({ inPixels: 300, asPercentage: 38 });
     observedInbox.length = 0;
+  });
+
+  it("maximizes P4 and restores the ordinary dock height without changing the saved preference", async () => {
+    renderDock();
+    fireEvent.click(screen.getByRole("button", { name: "P4" }));
+    fireEvent.click(screen.getByRole("button", { name: "放大对照" }));
+    expect(screen.getByTestId("panel-content")).toHaveAttribute("data-min-size", "0%");
+    expect(screen.getByTestId("panel-inbox-dock")).toHaveAttribute("data-max-size", "100%");
+    await waitFor(() => expect(panelApi.resize).toHaveBeenLastCalledWith("100%"));
+    expect(useDesktopPrefsStore.getState().inboxDockSize).toBe(38);
+    fireEvent.click(screen.getByRole("button", { name: "还原底栏" }));
+    await waitFor(() => expect(panelApi.resize).toHaveBeenLastCalledWith("38%"));
+    expect(useDesktopPrefsStore.getState().inboxDockSize).toBe(38);
+  });
+  it("restores the normal dock size when switching away from maximized P4", async () => {
+    renderDock();
+    fireEvent.click(screen.getByRole("button", { name: "P4" }));
+    fireEvent.click(screen.getByRole("button", { name: "放大对照" }));
+    await waitFor(() => expect(panelApi.resize).toHaveBeenCalledWith("100%"));
+    fireEvent.click(screen.getByRole("button", { name: "Chat" }));
+    await waitFor(() => expect(panelApi.resize).toHaveBeenLastCalledWith("38%"));
+    expect(useDesktopPrefsStore.getState().inboxDockSize).toBe(38);
   });
 
   it("opens chat inside the dock and switches back to inbox without replacing the main page", () => {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@multica/core/auth";
 import { useCanonicalIssue } from "@multica/core/issues/canonical-id";
@@ -9,12 +9,21 @@ import { parsePinnedIssueRoute } from "./pinned-issue-route";
 import { issueIdentifiers } from "../../../shared/p4-issue-match";
 import { P4DiffView } from "./p4-diff-view";
 import { chooseP4AskAgent, formatP4AskMention } from "./p4-ask-agent";
-import { AlertCircle, FileCode2, FolderGit2, GitCompareArrows, Loader2, RefreshCw, Sparkles, Undo2 } from "lucide-react";
+import { useP4LayoutStore } from "./p4-layout-store";
+import { P4ResizeHandle } from "./p4-resize-handle";
+import { AlertCircle, FileCode2, FolderGit2, GitCompareArrows, Loader2, Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen, RefreshCw, Sparkles, Undo2 } from "lucide-react";
 import "./p4-dock.css";
 
 type Row = Record<string, string>;
 const actionLabels: Record<string, string> = { edit: "修改", add: "新增", delete: "删除", "move/add": "移入", "move/delete": "移出", integrate: "集成", branch: "分支" };
-export function P4Dock({ workspaceId }: { workspaceId: string }) {
+export function P4Dock({ workspaceId, maximized = false, onToggleMaximize }: { workspaceId: string; maximized?: boolean; onToggleMaximize?: () => void }) {
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const clWidth = useP4LayoutStore((s) => s.clWidth);
+  const fileWidth = useP4LayoutStore((s) => s.fileWidth);
+  const listsVisible = useP4LayoutStore((s) => s.listsVisible);
+  const setClWidth = useP4LayoutStore((s) => s.setClWidth);
+  const setFileWidth = useP4LayoutStore((s) => s.setFileWidth);
+  const setListsVisible = useP4LayoutStore((s) => s.setListsVisible);
   const queryClient = useQueryClient();
   const userId = useAuthStore((state) => state.user?.id ?? null);
   const mounted = useRef(true);
@@ -96,11 +105,13 @@ export function P4Dock({ workspaceId }: { workspaceId: string }) {
       <span className="p4-dock-icon grid size-7 place-items-center rounded-md"><GitCompareArrows aria-hidden className="size-4" /></span>
       <strong className="shrink-0">P4</strong><span className="h-4 w-px bg-border" />
       <span className="min-w-0 flex-1 truncate text-muted-foreground" title={issue?.title}>{issue?.identifier ?? "请先打开任务"}{issue?.title ? ` · ${issue.title}` : ""}</span>
+      <button type="button" aria-label={listsVisible ? "收起列表" : "展开列表"} title={listsVisible ? "收起列表" : "展开列表"} className={`${buttonStyle} p4-dock-action flex items-center gap-1.5 px-2 py-1.5`} onClick={() => setListsVisible(!listsVisible)}>{listsVisible ? <PanelLeftClose aria-hidden className="size-4" /> : <PanelLeftOpen aria-hidden className="size-4" />}列表</button>
+      {onToggleMaximize && <button type="button" aria-label={maximized ? "还原底栏" : "放大对照"} title={maximized ? "还原底栏" : "放大对照"} className={`${buttonStyle} p4-dock-action flex items-center gap-1.5 px-2 py-1.5`} onClick={onToggleMaximize}>{maximized ? <Minimize2 aria-hidden className="size-4" /> : <Maximize2 aria-hidden className="size-4" />}{maximized ? "还原" : "放大"}</button>}
       <button type="button" aria-label="刷新" title="刷新" className={`${buttonStyle} p4-dock-action flex items-center gap-1.5 px-2.5 py-1.5`} onClick={() => setRefresh((n) => n + 1)}><RefreshCw aria-hidden className="size-3.5" />刷新</button>
     </div>
     {error && <div role="alert" className="flex items-center gap-2 border-b px-4 py-2 text-destructive"><AlertCircle aria-hidden className="size-4 shrink-0" /><span className="min-w-0 break-words">{error}</span></div>}
-    {!issueRoute ? <div className="p4-dock-empty"><FolderGit2 aria-hidden /><span>打开一个任务后，查看相关待提交 CL。</span></div> : !ids.length ? <div className="p4-dock-empty"><FolderGit2 aria-hidden /><span>未找到任务单号。</span></div> : loading ? <div className="p4-dock-empty"><Loader2 aria-hidden className="animate-spin" /><span>正在查询 P4…</span></div> : <div className="flex min-h-0 flex-1 overflow-x-auto">
-      <section aria-label="关联 CL" className="p4-dock-list flex w-60 shrink-0 flex-col border-r">
+    {!issueRoute ? <div className="p4-dock-empty"><FolderGit2 aria-hidden /><span>打开一个任务后，查看相关待提交 CL。</span></div> : !ids.length ? <div className="p4-dock-empty"><FolderGit2 aria-hidden /><span>未找到任务单号。</span></div> : loading ? <div className="p4-dock-empty"><Loader2 aria-hidden className="animate-spin" /><span>正在查询 P4…</span></div> : <div ref={workspaceRef} className="flex min-h-0 flex-1 overflow-x-auto" style={{ "--p4-cl-width": `${clWidth}px`, "--p4-file-width": `${fileWidth}px` } as CSSProperties}>
+      {listsVisible && <><section aria-label="关联 CL" className="p4-dock-list flex shrink-0 flex-col" style={{ width: "var(--p4-cl-width)" }}>
         <div className="p4-dock-list-heading"><span>关联 CL</span><span className="p4-dock-count">{changes.length}</span></div>
         <div className="min-h-0 flex-1 overflow-auto p-2">
           {changes.length === 0 && <div className="p4-dock-list-empty">没有匹配的待提交 CL</div>}
@@ -110,7 +121,8 @@ export function P4Dock({ workspaceId }: { workspaceId: string }) {
           </button>)}
         </div>
       </section>
-      <section aria-label="文件" className="p4-dock-list flex w-56 shrink-0 flex-col border-r">
+      <P4ResizeHandle target={workspaceRef} variable="--p4-cl-width" label="调整 CL 列表宽度" value={clWidth} min={100} max={500} unit="px" onCommit={setClWidth} />
+      <section aria-label="文件" className="p4-dock-list flex shrink-0 flex-col" style={{ width: "var(--p4-file-width)" }}>
         <div className="p4-dock-list-heading"><span>文件</span>{selected && !loadingFiles && <span className="p4-dock-count">{files.length}</span>}</div>
         <div className="min-h-0 flex-1 overflow-auto p-2">
           {!selected ? <div className="p4-dock-list-empty">选择 CL 查看文件</div> : loadingFiles ? <div className="p4-dock-list-empty">正在加载文件…</div> : files.length === 0 && !error ? <div className="p4-dock-list-empty">这个 CL 没有待提交文件</div> : null}
@@ -118,8 +130,8 @@ export function P4Dock({ workspaceId }: { workspaceId: string }) {
             <FileCode2 aria-hidden className="size-4 shrink-0 text-muted-foreground" /><span className="min-w-0 flex-1 truncate">{row.depotFile.split("/").at(-1)}</span><span className="p4-dock-file-action">{actionLabels[row.action] ?? row.action}</span>
           </button>)}
         </div>
-      </section>
-      <section aria-label="代码差异" className="flex min-w-0 flex-1 flex-col">
+      </section><P4ResizeHandle target={workspaceRef} variable="--p4-file-width" label="调整文件列表宽度" value={fileWidth} min={100} max={500} unit="px" onCommit={setFileWidth} /></>}
+      <section aria-label="代码差异" className="flex min-w-[280px] flex-1 flex-col">
         <div className="p4-dock-diff-header flex min-h-11 items-center gap-3 border-b px-4">
           <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" title={file?.depotFile}>{file?.depotFile ?? "选择文件查看 Diff"}</span>
           <button type="button" title={selection ? "将选中代码带入当前任务评论草稿" : "先选中需要提问的代码"} disabled={!selection || selection.length > 45000 || asking} className={`${buttonStyle} p4-dock-ask flex shrink-0 items-center gap-1.5 px-3 py-1.5 font-medium`} onClick={() => void ask()}>{asking ? <Loader2 aria-hidden className="size-3.5 animate-spin" /> : <Sparkles aria-hidden className="size-3.5" />}问 AI</button>
