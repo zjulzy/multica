@@ -53,6 +53,20 @@ describe("P4 dock", () => {
     expect(pageListener).not.toHaveBeenCalled();
     document.removeEventListener("keydown", pageListener);
   });
+  it.each(["split", "single"] as const)("keeps the exact partial selection when Ask AI becomes enabled in %s mode", async (mode) => {
+    useP4LayoutStore.getState().setMode(mode);
+    vi.mocked(window.desktopAPI.p4FileDiff).mockResolvedValue("--- old\n+++ new\n@@ -1 +1 @@\n+int total = 123;");
+    renderDock();
+    fireEvent.click(await screen.findByText("CL 123"));
+    fireEvent.click(await screen.findByText("file.cs"));
+    const number = await screen.findByText("123");
+    const selection = window.getSelection()!;
+    selection.setBaseAndExtent(number.firstChild!, 1, number.firstChild!, 3);
+    expect(selection.toString()).toBe("23");
+    fireEvent.mouseUp(number);
+    expect(screen.getByRole("button", { name: "问 AI" })).toBeEnabled();
+    expect(selection.toString()).toBe("23");
+  });
   it("loads matching CLs and files, then offers the selected diff as an issue draft", async () => {
     const listener = vi.fn(); window.addEventListener("multica:append-issue-comment", listener);
     renderDock();

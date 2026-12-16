@@ -44,6 +44,11 @@ export function P4Dock({ workspaceId, maximized = false, onToggleMaximize }: { w
   const [loadingFiles, setLoadingFiles] = useState(false);
   const [loadingDiff, setLoadingDiff] = useState(false);
   const [asking, setAsking] = useState(false);
+  // Keep the memoized diff mounted without rewriting highlighted text on mouseup.
+  const loadFullContext = useMemo(() => {
+    if (!selected || !file) return undefined;
+    return () => window.desktopAPI.p4FileDiff(ids, selected.client, selected.change, file.depotFile, true);
+  }, [ids, selected, file]);
   useEffect(() => {
     let cancelled = false;
     setSelected(null); setFiles([]); setFile(null); setDiff(""); setSelection(""); setError(""); setChanges([]);
@@ -137,7 +142,7 @@ export function P4Dock({ workspaceId, maximized = false, onToggleMaximize }: { w
           <button type="button" title={selection ? "将选中代码带入当前任务评论草稿" : "先选中需要提问的代码"} disabled={!selection || selection.length > 45000 || asking} className={`${buttonStyle} p4-dock-ask flex shrink-0 items-center gap-1.5 px-3 py-1.5 font-medium`} onClick={() => void ask()}>{asking ? <Loader2 aria-hidden className="size-3.5 animate-spin" /> : <Sparkles aria-hidden className="size-3.5" />}问 AI</button>
           <button type="button" disabled={!file || !selected} className={`${buttonStyle} p4-dock-action flex shrink-0 items-center gap-1.5 px-2.5 py-1.5`} onClick={() => { if (selected && file) void window.desktopAPI.p4RevertFile(ids, selected.client, selected.change, file.depotFile).then((done) => { if (done) setRefresh((n) => n + 1); }).catch((e) => setError(String(e))); }}><Undo2 aria-hidden className="size-3.5" />撤销文件</button>
         </div>
-        {loadingDiff ? <div className="p4-dock-empty"><Loader2 aria-hidden className="animate-spin" /><span>正在加载 Diff…</span></div> : diff && file && selected ? <P4DiffView key={`${selected.client}:${selected.change}:${file.depotFile}`} diff={diff} path={file.depotFile} onSelection={setSelection} onLoadFullContext={() => window.desktopAPI.p4FileDiff(ids, selected.client, selected.change, file.depotFile, true)} /> : <div className="p4-dock-empty"><GitCompareArrows aria-hidden /><span>{file ? "没有可显示的文本 Diff。" : "选择文件查看代码差异"}</span><span className="text-xs">{file ? "" : "选中代码后，可以带入当前任务向 AI 提问"}</span></div>}
+        {loadingDiff ? <div className="p4-dock-empty"><Loader2 aria-hidden className="animate-spin" /><span>正在加载 Diff…</span></div> : diff && file && selected ? <P4DiffView key={`${selected.client}:${selected.change}:${file.depotFile}`} diff={diff} path={file.depotFile} onSelection={setSelection} onLoadFullContext={loadFullContext} /> : <div className="p4-dock-empty"><GitCompareArrows aria-hidden /><span>{file ? "没有可显示的文本 Diff。" : "选择文件查看代码差异"}</span><span className="text-xs">{file ? "" : "选中代码后，可以带入当前任务向 AI 提问"}</span></div>}
       </section>
     </div>}
   </div>;
