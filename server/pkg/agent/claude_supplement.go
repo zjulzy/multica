@@ -27,13 +27,77 @@ var claudeSupplementEvents = []string{"UserPromptSubmit", "PreToolUse", "PostToo
 // admission before releasing Claude. No supplement is ever a new user prompt.
 // Wire contract: anthropics/claude-agent-sdk-python, _internal/query.py.
 type claudeSupplementSession struct {
-	ctx         context.Context
-	mu          sync.Mutex
-	active      bool
-	started     bool
-	ended       bool
-	pending     []*claudeSupplementInput
-	initialized chan error
+	ctx              context.Context
+	mu               sync.Mutex
+	active           bool
+	started          bool
+	ended            bool
+	pending          []*claudeSupplementInput
+	initialized      chan error
+	shellCheckpoints bool
+	liveShells       bool
+	stopWake         chan struct{}
+}
+
+// Let Claude keep ownership of the original process, output and exit status.
+// Only opt in for versions with the shell timer and full live-task snapshots.
+func (s *claudeSupplementSession) configureShellWaits(version string, args, env []string) []string {
+	v, err := parseSemver(version)
+	if err != nil || v.lessThan(semver{2, 1, 336}) || slices.Contains(args, "--bare") {
+		return env
+	}
+	const key = "CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS"
+	disabled, _ := lastClaudeEnvValue(env, "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS")
+	override, _ := lastClaudeEnvValue(env, key)
+	if disabled != "" || override != "" {
+		return env
+	}
+	s.shellCheckpoints = true
+	return replaceEnvValue(env, key, "12000")
+}
+
+// background_tasks_changed replaces the entire live set. Ignore ambient
+// watchers and child agents, which have their own lifecycle.
+func (s *claudeSupplementSession) updateShells(line string) {
+	if !s.shellCheckpoints {
+		return
+	}
+	var snapshot struct {
+		Tasks []struct {
+			Type    string `json:"task_type"`
+			Parent  string `json:"parent_task_id"`
+			Ambient bool   `json:"ambient"`
+		} `json:"tasks"`
+	}
+	if json.Unmarshal([]byte(line), &snapshot) != nil || snapshot.Tasks == nil {
+		return
+	}
+	live := false
+	for _, task := range snapshot.Tasks {
+		if task.Type == "local_bash" && task.Parent == "" && !task.Ambient {
+			live = true
+			break
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.liveShells = live
+	if !live {
+		s.wakeStopLocked()
+	}
+}
+
+func (s *claudeSupplementSession) hasLiveShells() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.liveShells
+}
+
+func (s *claudeSupplementSession) wakeStopLocked() {
+	if s.stopWake != nil {
+		close(s.stopWake)
+		s.stopWake = nil
+	}
 }
 
 type claudeSupplementInput struct {
@@ -116,6 +180,7 @@ func (s *claudeSupplementSession) supplement(ctx context.Context, text string) e
 		return errors.New("claude turn has not started")
 	}
 	s.pending = append(s.pending, input)
+	s.wakeStopLocked()
 	s.mu.Unlock()
 	select {
 	case err := <-input.done:
@@ -154,6 +219,7 @@ func (s *claudeSupplementSession) end() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ended, s.active = true, false
+	s.wakeStopLocked()
 	for _, input := range s.pending {
 		input.done <- context.Canceled
 	}
@@ -178,15 +244,49 @@ func (s *claudeSupplementSession) prepareHook(msg claudeSDKMessage) (func(io.Wri
 	if json.Unmarshal(msg.Request, &req) != nil || req.Subtype != "hook_callback" {
 		return nil, false
 	}
-	output := map[string]any{}
 	s.mu.Lock()
 	// Hook registrations are inherited by subagents. Only the main loop may
 	// consume instructions addressed to this Multica task.
 	owned := slices.Contains(claudeSupplementEvents, req.Input.Event) && req.CallbackID == "multica-supplement-"+req.Input.Event
+	main := owned && req.Input.AgentID == "" && msg.ParentToolUseID == ""
+	// A stop proposed before the shell finished needs another turn of the
+	// same loop even if the result arrives while we wait. Keep the scanner
+	// free to observe completion and wake immediately on human input.
+	if main && req.Input.Event == "Stop" && s.liveShells && !s.ended && len(s.pending) == 0 {
+		if s.stopWake == nil {
+			s.stopWake = make(chan struct{})
+		}
+		wake := s.stopWake
+		s.mu.Unlock()
+		return func(w io.Writer) error {
+			timer := time.NewTimer(10 * time.Second)
+			defer timer.Stop()
+			select {
+			case <-wake:
+			case <-timer.C:
+			case <-s.ctx.Done():
+			}
+			s.mu.Lock()
+			return s.hookReplyLocked(msg.RequestID, "Stop", true, true)(w)
+		}, true
+	}
+	return s.hookReplyLocked(msg.RequestID, req.Input.Event, main, false), true
+}
+
+// Takes ownership of s.mu and releases it before any pipe write.
+func (s *claudeSupplementSession) hookReplyLocked(requestID, event string, main, recheck bool) func(io.Writer) error {
+	defer s.mu.Unlock()
+	output := map[string]any{}
 	var delivered []*claudeSupplementInput
-	if owned && req.Input.AgentID == "" && msg.ParentToolUseID == "" && !s.ended && s.ctx.Err() == nil {
+	if main && !s.ended && s.ctx.Err() == nil {
 		s.started = true
 		var texts []string
+		if s.shellCheckpoints && event == "UserPromptSubmit" {
+			texts = append(texts, "Long foreground Bash and PowerShell commands may automatically continue in the background. Keep this turn open. Do not relaunch them or start dependent steps until you verify their exit status and output. While waiting, check progress in separate foreground calls lasting at most 10 seconds each so human corrections can reach you. Do not detach processes or start new background agents.")
+		}
+		if event == "Stop" && (s.liveShells || recheck) {
+			texts = append(texts, "A shell command was still running when you tried to finish. Check its status and collect the result before finishing. Do not rerun it. If still running, wait in steps of at most 10 seconds.")
+		}
 		for _, input := range s.pending {
 			if err := input.ctx.Err(); err != nil {
 				input.done <- err
@@ -197,28 +297,27 @@ func (s *claudeSupplementSession) prepareHook(msg claudeSDKMessage) (func(io.Wri
 			texts = append(texts, input.text)
 		}
 		s.pending = nil
-		s.active = req.Input.Event != "Stop" || len(delivered) > 0
-		if len(delivered) > 0 {
+		s.active = event != "Stop" || len(texts) > 0
+		if len(texts) > 0 {
 			text := strings.Join(texts, "\n\n")
-			if req.Input.Event == "Stop" {
+			if event == "Stop" {
 				output = map[string]any{"decision": "block", "reason": text}
 			} else {
-				output["hookSpecificOutput"] = map[string]any{"hookEventName": req.Input.Event, "additionalContext": text}
+				output["hookSpecificOutput"] = map[string]any{"hookEventName": event, "additionalContext": text}
 			}
 		}
 	}
 	frame := map[string]any{
 		"type":     "control_response",
-		"response": map[string]any{"subtype": "success", "request_id": msg.RequestID, "response": output},
+		"response": map[string]any{"subtype": "success", "request_id": requestID, "response": output},
 	}
-	s.mu.Unlock()
 	return func(w io.Writer) error {
 		err := writeClaudeFrame(w, frame)
 		for _, input := range delivered {
 			input.done <- err
 		}
 		return err
-	}, true
+	}
 }
 
 func writeClaudeFrame(w io.Writer, frame any) error {

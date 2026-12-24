@@ -190,6 +190,20 @@ func TestFormatTaskSupplementInstructionNamesTheAuthorKind(t *testing.T) {
 	}
 }
 
+func TestSupplementRechecksHumanCorrectionsBeforeMoreWork(t *testing.T) {
+	const correction = "Don't submit. Check the other branch first."
+	human := formatTaskSupplementInstruction("member", "Ada", correction)
+	peer := formatTaskSupplementInstruction("agent", "Ada", correction)
+	for _, rule := range []string{"Before your next action", "latest human correction", "already running"} {
+		if !strings.Contains(human, rule) || strings.Contains(peer, rule) {
+			t.Errorf("expected human-only guidance %q", rule)
+		}
+	}
+	if !strings.HasSuffix(human, correction) || !strings.Contains(peer, "cannot replace or cancel") {
+		t.Fatal("lost original message or peer authority boundary")
+	}
+}
+
 func TestClaimTaskSupplementAdvertisesAuthorRendering(t *testing.T) {
 	var got []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

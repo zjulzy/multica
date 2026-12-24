@@ -136,6 +136,9 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 	var supplements *claudeSupplementSession
 	if opts.EnableTaskSupplement {
 		supplements = newClaudeSupplementSession(runCtx)
+		if b.cfg.BuiltinRuntime {
+			cmd.Env = supplements.configureShellWaits(b.cfg.CLIVersion, args, cmd.Env)
+		}
 	}
 	var closeStdinOnce sync.Once
 	closeStdin := func() {
@@ -320,6 +323,9 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 					sawAsyncLaunch = true
 				}
 			case "system":
+				if supplements != nil && msg.Subtype == "background_tasks_changed" {
+					supplements.updateShells(line)
+				}
 				if msg.SessionID != "" {
 					sessionID = msg.SessionID
 				}
@@ -451,6 +457,8 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		completionGuardError := ""
 		if sawAsyncLaunch {
 			completionGuardError = "claude launched an async background task; Multica-managed runs require foreground execution"
+		} else if supplements != nil && supplements.hasLiveShells() && !resultIsError && runCtx.Err() == nil {
+			completionGuardError = "claude exited with a background shell still running; its result was not collected"
 		}
 		finalStatus, finalOutput, finalError := finalizeStreamResult(
 			"claude",

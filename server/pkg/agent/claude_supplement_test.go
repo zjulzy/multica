@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -307,7 +308,34 @@ func runFakeClaudeSupplement() {
 		}
 		return frame["response"].(map[string]any)["response"].(map[string]any)
 	}
-	hook("UserPromptSubmit")
+	initial := hook("UserPromptSubmit")
+	if mode := os.Getenv("CLAUDE_TEST_LONG_SHELL"); mode != "" {
+		if mode == "disabled" {
+			if os.Getenv("CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS") != "" || len(initial) != 0 {
+				os.Exit(41)
+			}
+		} else {
+			specific, _ := initial["hookSpecificOutput"].(map[string]any)
+			guidance, _ := specific["additionalContext"].(string)
+			if os.Getenv("CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS") != "12000" || !strings.Contains(guidance, "10 seconds") {
+				os.Exit(42)
+			}
+			fmt.Println(`{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"p4","task_type":"local_bash"},{"task_id":"watch","task_type":"local_bash","ambient":true}]}`)
+			if mode == "early-result" {
+				fmt.Println(`{"type":"result","subtype":"success","result":"premature"}`)
+				return
+			}
+			if out := hook("Stop"); out["decision"] != "block" || !strings.Contains(fmt.Sprint(out["reason"]), "change direction") {
+				os.Exit(43)
+			}
+			fmt.Println(`{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"watch","task_type":"local_bash","ambient":true},{"task_id":"child","task_type":"local_bash","parent_task_id":"agent"},{"task_id":"agent","task_type":"local_agent"}]}`)
+		}
+		if out := hook("Stop"); len(out) != 0 {
+			os.Exit(44)
+		}
+		fmt.Println(`{"type":"result","subtype":"success","result":"collected"}`)
+		return
+	}
 	fmt.Println(`{"type":"system","subtype":"init","session_id":"claude-supplement"}`)
 	for {
 		out := hook("PostToolUse")
@@ -325,6 +353,135 @@ func runFakeClaudeSupplement() {
 	fmt.Println(`{"type":"result","subtype":"success","session_id":"claude-supplement","result":"original goal and tests completed"}`)
 	if _, err := reader.ReadBytes('\n'); err != io.EOF {
 		os.Exit(18)
+	}
+}
+
+func TestClaudeLongShellSteering(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, version, mode, disable string }{
+		{"steer while waiting", "2.1.336 (Claude Code)", "steer", ""},
+		{"incomplete result", "2.1.336", "early-result", ""},
+		{"unsupported version", "2.1.110", "disabled", ""},
+		{"explicit opt out", "2.1.336", "disabled", "1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := &claudeBackend{cfg: Config{ExecutablePath: self, Logger: slog.Default(), CLIVersion: tc.version, BuiltinRuntime: true, Env: map[string]string{
+				"CLAUDE_FAKE_MODE": "supplement", "CLAUDE_TEST_LONG_SHELL": tc.mode, "IS_SANDBOX": "1",
+				"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": tc.disable, "CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS": "",
+			}}}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			session, err := b.Execute(ctx, "test", ExecOptions{EnableTaskSupplement: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.mode == "steer" {
+				for !session.SupplementReady() {
+					select {
+					case r := <-session.Result:
+						t.Fatalf("exited before steering: %+v", r)
+					case <-ctx.Done():
+						t.Fatal(ctx.Err())
+					case <-time.After(time.Millisecond):
+					}
+				}
+				if err := session.Supplement(ctx, "change direction"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r := <-session.Result
+			if tc.mode == "early-result" {
+				if r.Status != "failed" || !strings.Contains(r.Error, "background shell") {
+					t.Fatalf("expected active shell guard: %+v", r)
+				}
+			} else if r.Status != "completed" || r.Output != "collected" {
+				t.Fatalf("result: %+v", r)
+			}
+		})
+	}
+}
+
+func TestClaudeShellStopCheckpointInterval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := activeClaudeSupplementSession(t)
+		s.configureShellWaits("2.1.336", nil, nil)
+		s.updateShells(`{"tasks":[{"task_type":"local_bash","task_id":"live"}]}`)
+		for range 2 {
+			var wire bytes.Buffer
+			start := time.Now()
+			_, err := s.handleHook(claudeSupplementHook("Stop", ""), &wire)
+			if err != nil || time.Since(start) != 10*time.Second || !strings.Contains(wire.String(), "block") || !s.ready() {
+				t.Fatalf("checkpoint after %s: %s %v", time.Since(start), wire.String(), err)
+			}
+		}
+	})
+}
+
+func TestClaudeShellCheckpoints(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		args, env []string
+	}{
+		{"bare", []string{"--bare"}, nil},
+		{"configured", nil, []string{"CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS=45000"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newClaudeSupplementSession(t.Context())
+			if env := s.configureShellWaits("2.1.336", tc.args, tc.env); s.shellCheckpoints || strings.Join(env, "|") != strings.Join(tc.env, "|") {
+				t.Fatalf("overrode existing configuration: %v", env)
+			}
+		})
+	}
+	for _, cause := range []string{"message", "finished", "cancel"} {
+		t.Run(cause, func(t *testing.T) {
+			s := activeClaudeSupplementSession(t)
+			s.configureShellWaits("2.1.336", nil, nil)
+			s.updateShells(`{"tasks":[{"task_type":"local_bash","task_id":"a"},{"task_type":"local_bash","task_id":"b"}]}`)
+			s.updateShells(`{"tasks":[{"task_type":"local_bash","task_id":"b"}]}`)
+			s.updateShells(`{"unrelated":true}`)
+			if !s.hasLiveShells() {
+				t.Fatal("last shell lost before completion")
+			}
+			var child bytes.Buffer
+			if _, err := s.handleHook(claudeSupplementHook("Stop", "child"), &child); err != nil || strings.Contains(child.String(), "block") {
+				t.Fatalf("child session affected: %s %v", child.String(), err)
+			}
+			reply, _ := s.prepareHook(claudeSupplementHook("Stop", ""))
+			if !s.ready() {
+				t.Fatal("stop closed admission during a live shell")
+			}
+			var delivered <-chan error
+			switch cause {
+			case "message":
+				delivered = queueClaudeSupplement(t, s, t.Context(), "changed scope", 1)
+			case "finished":
+				s.updateShells(`{"tasks":[]}`)
+			case "cancel":
+				s.end()
+			}
+			var wire bytes.Buffer
+			done := make(chan error, 1)
+			go func() { done <- reply(&wire) }()
+			select {
+			case err := <-done:
+				if err != nil || strings.Contains(wire.String(), "block") != (cause != "cancel") {
+					t.Fatalf("unexpected stop reply: %s %v", wire.String(), err)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("stop did not wake promptly")
+			}
+			if delivered != nil && (!strings.Contains(wire.String(), "changed scope") || <-delivered != nil) {
+				t.Fatal("missed human instruction")
+			}
+			s.updateShells(`{"tasks":[]}`)
+			wire.Reset()
+			if _, err := s.handleHook(claudeSupplementHook("Stop", ""), &wire); err != nil || strings.Contains(wire.String(), "block") {
+				t.Fatalf("final stop still blocked: %s %v", wire.String(), err)
+			}
+		})
 	}
 }
 

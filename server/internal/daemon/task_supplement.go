@@ -109,8 +109,9 @@ Agent message:
 	}
 	return fmt.Sprintf(`[ADDITIONAL GUIDANCE] Human %s added guidance while you were working.
 
-Treat this as additional guidance for the same active task, not as a replacement:
-- Preserve and complete the original objective.
+Before your next action, reassess the plan against this message. Apply the latest human correction to conflicting earlier task directions immediately, within your existing permissions and safety constraints.
+- If asked to pause or change direction, do not start more work on the superseded step. Account for work already running before continuing. Do not restart or cancel it solely because a message arrived.
+- Preserve and complete the original objective wherever it remains compatible.
 - Incorporate this guidance into the work and the turn's single final response.
 - Do not send a separate acknowledgement.
 - Replace or cancel the original objective only if the human explicitly asks for replacement or cancellation.
