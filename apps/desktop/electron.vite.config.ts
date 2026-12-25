@@ -6,7 +6,9 @@ import { patchViteClientForFrozenGuest } from "./src/main/experimental-vite-gues
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin()],
+    // electron-builder can hoist a transitive Zod 3 to the archive root.
+    // Bundle the workspace Zod 4 so startup schemas use the same API as tests.
+    plugins: [externalizeDepsPlugin({ exclude: ["zod"] })],
   },
   preload: {
     // `@electron-toolkit/preload` must be bundled INTO the preload script:
