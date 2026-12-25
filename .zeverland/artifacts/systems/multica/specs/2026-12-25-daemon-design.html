@@ -6,10 +6,8 @@
 <title>守护进程 · 运行状态与异常提醒</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f5f6fa;color:#202738;font:14px/1.65 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
-main{max-width:1160px;margin:auto;padding:48px 30px 80px}h1,h2,h3,p{margin:0}
-h1{font-size:32px;letter-spacing:-1px;margin:5px 0}h2{font-size:20px;margin:32px 0 12px}h3{font-size:15px}
-small,.muted{color:#616e80;font-size:13px}.eyebrow{color:#544eb1;font-weight:650;font-size:12px;letter-spacing:1px}
-.top,.row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+main{max-width:1160px;margin:auto;padding:48px 30px 80px}h3{margin:0;font-size:15px}
+small,.muted{color:#616e80;font-size:13px}.row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
 .card{background:white;border:1px solid #dfe3ec;border-radius:14px;overflow:hidden}.panel{box-shadow:0 10px 28px #30336009;margin-top:22px}
 button{font:inherit;color:inherit;cursor:pointer;background:transparent;border:0;border-radius:7px;padding:6px 12px}button:hover{background:#f1f2fa}button:focus-visible{outline:2px solid #6560ba;outline-offset:-2px}
 .nav{padding:12px 20px;border-bottom:1px solid #e6e8ef}.nav strong{margin-right:16px}.nav .active{background:#eeedfc;color:#5048ae;font-weight:600}
@@ -24,66 +22,41 @@ button{font:inherit;color:inherit;cursor:pointer;background:transparent;border:0
 .line:last-child{border:0}.line small{display:block;font-size:12px}.line[aria-pressed=true]{background:#f3f2ff;box-shadow:inset 3px 0 #6860bf}.line:first-child{padding-block:9px;background:#fafbfc}.line span:last-child{text-align:right}
 .detail{padding:17px;background:#fbfbfe;border-radius:10px;border:1px solid #e6e7f0}
 dl{display:grid;grid-template-columns:auto 1fr;gap:8px 10px;font-size:13px}dt{color:#647187}dd{margin:0;text-align:right;overflow-wrap:anywhere}
-.note{font-size:13px;padding:12px;border-radius:8px;background:#efeffa;color:#474473}.note.warn{background:#fff4de;color:#764400}
+.note{font-size:13px;padding:8px 10px;border-radius:8px;background:#fff4de;color:#764400}
 label{display:flex;gap:6px;align-items:center;cursor:pointer;font-size:13px}input{accent-color:#5a53b8;width:16px;height:16px}
-.foot{border-top:1px solid #e6e8ef;padding:12px 22px}.rules{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.rules article,details{padding:18px}.rules p,details p{margin-top:8px;color:#535f72}summary{cursor:pointer;font-weight:650}details+details{margin-top:10px}
-code{background:#eceef4;border-radius:4px;padding:1px 4px;font-size:13px}b{font-weight:600}a{color:#5146b2}
-@media(max-width:900px){.grid,.rules{grid-template-columns:1fr}main{padding:26px 16px}.inside{padding:14px}.stats{grid-template-columns:1fr 1fr}}
-@media(max-width:520px){h1{font-size:25px}.line{font-size:12px;gap:4px;padding:12px 8px;grid-template-columns:1fr 1.25fr .68fr}.line small{font-size:11px}.tag{padding:3px 6px}.stat{padding:8px}.nav{padding:10px}.stat strong{font-size:20px}}
+.foot{border-top:1px solid #e6e8ef;padding:12px 22px}@media(max-width:900px){.grid{grid-template-columns:1fr}main{padding:26px 16px}.inside{padding:14px}.stats{grid-template-columns:1fr 1fr}}
+@media(max-width:520px){.line{font-size:12px;gap:4px;padding:12px 8px;grid-template-columns:1fr 1.25fr .68fr}.line small{font-size:11px}.tag{padding:3px 6px}.stat{padding:8px}.nav{padding:10px}.stat strong{font-size:20px}}
 </style>
 </head>
 <body>
 <main>
-<div class="top"><span class="eyebrow">MULTICA　/　桌面端设计预览</span><small>2026.12.25　·　第一阶段</small></div>
-<h1>守护进程与异常提醒</h1>
-<p class="muted">随时看清本机任务进展。发现异常时只提醒你，下一步由你决定。</p>
 <section class="card panel" aria-label="交互样例">
-<div class="row nav"><div><strong>性能</strong><button id="overview">性能总览</button><button class="active" id="daemon">守护进程</button></div><span class="tag purple">模拟数据 · 离线预览</span></div>
+<div class="row nav"><div><strong>性能</strong><button id="overview">性能总览</button><button class="active" id="daemon">守护进程</button></div><span class="tag purple">模拟数据</span></div>
 <div class="inside">
-<div class="row"><div><h3 id="heading">本机任务</h3><small id="subtitle">当前工作区 · 单击任务查看诊断</small></div><span class="tag">守护进程在线</span></div>
+<div class="row"><div><h3 id="heading">本机任务</h3></div><span class="tag">在线</span></div>
 <div class="stats" id="stats"></div>
 <div id="body">
 <div class="row"><div class="filters"><button id="all" aria-pressed="true">全部</button><button id="only" aria-pressed="false">仅看提醒</button></div>
-<label><input type="checkbox" id="enabled" checked>显示异常提醒</label></div>
+<label><input type="checkbox" id="enabled" checked>异常提醒</label></div>
 <div class="grid"><div class="card" id="list"></div><div id="detail" class="detail" aria-live="polite"></div></div>
 </div>
-<p id="overviewText" hidden class="muted">总览沿用已有的客户端进程、活跃智能体和 LiWork 会话统计。切回「守护进程」可查看本机任务详情。</p>
 </div>
-<div class="row foot"><small>此页不会读取实际进程或修改客户端设置。</small><button id="reset">恢复预览</button></div>
+<div class="row foot"><small>Multica · 预览</small><button id="reset">恢复预览</button></div>
 </section>
-<h2>什么情况会提醒我</h2>
-<div class="rules">
-<article class="card"><h3>长时间无新活动</h3><p>建议从 5 分钟起提示。显示最后活动时间和正在执行的工具。已知在等资源、授权或执行长命令时，只显示等待状态，不直接判定卡死。</p></article>
-<article class="card"><h3>重复操作与连续失败</h3><p>同一轮 2 分钟内同一工具和参数连续出现 3 次、结果相同且没有其他进展时，提示疑似重复。连续 3 次同类工具错误另行标记。正常轮询和等待不计入。</p></article>
-<article class="card"><h3>提醒自动消退</h3><p>同一任务同类提醒只显示一条。有新进展或任务结束时清除。仅在客户端内显示，不发系统通知、不向模型发消息，不触发重试、中断或进程清理。</p></article>
-</div>
-<h2>实现边界与验收</h2>
-<details class="card" open><summary>推理等级 · 明确配置与实际执行的区别</summary>
-<p>在 Codex 未指定模型时，先尝试通过同一执行环境的可信配置确认默认模型和所支持等级。能确认才应用用户选择，不能确认时沿用 CLI 默认并解释原因。不能从模型名称猜测能力，也不统一改成某个模型。只在运行时返回了确认信息时标为「已生效」。</p>
-<p>覆盖显式指定模型、默认模型可确认、默认模型未知、等级不支持和运行时无回执。不修改用户的全局配置。</p></details>
-<details class="card"><summary>数据来自哪里 · 保护工作区和对话内容</summary>
-<p>既有性能总览保留。复用守护进程的阶段计时、工具开始与结果、最近活动、插话投递回执。任务详情通过本机受保护的只读通道交给 Electron 主进程，再由受限 IPC 返回当前工作区、当前账号有权查看的任务。公开健康检查不增加任务明细。</p>
-<p>只保留必要的内存计数和时间戳。重复检测在本地使用短期指纹，不保存原始命令、参数、输出、聊天正文或密钥。任务结束清理，切换账号或工作区清空视图。按页面可见性刷新，切走停止请求。旧版守护进程、采样失败和离线分别提示，不能把缺失数据当成零。</p></details>
-<details class="card"><summary>计时与交互 · 怎样判断提醒可信</summary>
-<p>启动耗时按接单到启动运行时计算，首个输出按接单到首次输出计算。未完成的工具显示持续时间。插话只在适配器确认后显示已交付，并注明从本机领取到适配器确认的耗时，不推断模型是否理解或采纳。</p>
-<p>提醒开关放入「自定义选项 → 守护进程」，与面板快捷开关联动。关闭后不再计算异常或显示提醒，原有超时保护保持原样。检查阈值前后、正常长命令、恢复进展、切换工作区、离线、空列表、旧版本兼容和多主题显示。</p></details>
-<details class="card"><summary>后续阶段 · 插话、Token 与启动效率</summary>
-<p>第二阶段根据实测投递情况完善收尾指令处理，增加 Token 用量统计，再评估上下文精简。第三阶段细分环境准备各步骤的耗时，验证可安全复用的缓存。第一阶段不修改任务调度、并发、上下文和命令执行策略。</p></details>
 </main>
 <script>
 const $=id=>document.getElementById(id)
 const tasks=[
-['代码优化','重复检查','exec_command','4 秒前','疑似重复','gpt-6.3-astra','high','已确认 high','2.7 秒','13.1 秒','已交付 · 0.6 秒','2 分钟内连续 3 次调用同一命令，结果相同。任务仍在继续，你可以打开任务查看上下文。'],
-['问题排查','处理工具结果','read_file','8 秒前','配置提醒','随 CLI 默认','low','未确认','2.6 秒','12.3 秒','暂无插话','没有显式指定 Codex 模型，无法验证 low 是否受支持。本次沿用 CLI 默认等级。'],
-['拉新 · main','长命令执行中','exec_command','6 分钟前','','gpt-6.3-astra','high','已确认 high','2.1 秒','9.7 秒','暂无插话','已知命令仍在执行，暂时没有新输出。长时间运行本身不能说明任务卡死。'],
-['代码审查','等待工作目录','资源等待','1 分钟前','','待启动','未指定','待启动','等待中','等待中','暂无插话','正在等待工作目录释放。此状态不触发无活动提醒。']
+['代码优化','重复检查','exec_command','4 秒前','疑似重复','gpt-6.3-astra','high','high','2.7 秒','13.1 秒','已交付 · 0.6 秒','2 分钟内重复 3 次，结果相同。'],
+['问题排查','处理工具结果','read_file','8 秒前','配置提醒','随 CLI 默认','low','未确认','2.6 秒','12.3 秒','—','未指定模型，沿用 CLI 默认等级。'],
+['拉新 · main','长命令执行中','exec_command','6 分钟前','','gpt-6.3-astra','high','high','2.1 秒','9.7 秒','—',''],
+['代码审查','等待工作目录','资源等待','1 分钟前','','待启动','未指定','待启动','等待中','等待中','—','']
 ]
 let current=0,only=false,overview=false
 function render(){
  const enabled=$('enabled').checked
- $('body').hidden=overview;$('overviewText').hidden=!overview
+ $('body').hidden=overview
  $('heading').textContent=overview?'性能总览':'本机任务'
- $('subtitle').textContent=overview?'示例快照':'当前工作区 · 单击任务查看诊断'
  $('overview').classList.toggle('active',overview);$('daemon').classList.toggle('active',!overview)
  const stats=overview?[['客户端 CPU','2.6%'],['客户端内存','812 MB'],['活跃智能体','4'],['LiWork 会话','2']]:[['本机任务','4'],['运行中','3'],['等待资源','1'],['提醒',enabled?'2':'已关闭']]
  $('stats').innerHTML=stats.map(([a,b])=>'<div class="stat"><small>'+a+'</small><strong>'+b+'</strong></div>').join('')
@@ -93,9 +66,9 @@ function render(){
  $('list').innerHTML='<div class="line muted"><span>智能体</span><span>当前活动</span><span>最近活动</span></div>'+ids.map(i=>{
  const t=tasks[i];return '<button class="line" data-i="'+i+'" aria-pressed="'+(i===current)+'"><span><b>'+t[0]+'</b><small>Codex</small></span><span>'+(enabled&&t[4]?'<span class="tag alert">'+t[4]+'</span>':t[1])+'<small>'+t[2]+'</small></span><span>'+t[3]+'</span></button>'
  }).join('')
- if(!ids.length){$('detail').textContent='提醒已关闭，任务照常运行。';return}
+ if(!ids.length){$('detail').textContent='提醒已关闭';return}
  const t=tasks[current]
- $('detail').innerHTML='<h3>'+t[0]+'</h3><dl>'+['模型','配置等级','实际等级','启动耗时','首个输出','最近插话'].map((x,i)=>'<dt>'+x+'</dt><dd>'+t[i+5]+'</dd>').join('')+'</dl><div class="note '+(enabled&&t[4]?'warn':'')+'">'+(!enabled&&t[4]?'异常提醒已关闭。':t[11])+'</div>'
+ $('detail').innerHTML='<h3>'+t[0]+'</h3><dl>'+['模型','配置等级','实际等级','启动耗时','首个输出','最近插话'].map((x,i)=>'<dt>'+x+'</dt><dd>'+t[i+5]+'</dd>').join('')+'</dl>'+(enabled&&t[4]?'<div class="note">'+t[11]+'</div>':'')
 }
 $('list').onclick=e=>{const b=e.target.closest('button');if(b){current=Number(b.dataset.i);render();$('list').querySelector('[aria-pressed=true]').focus({preventScroll:true})}}
 $('all').onclick=()=>{only=false;render()};$('only').onclick=()=>{only=true;render()}
