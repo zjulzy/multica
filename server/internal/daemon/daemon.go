@@ -442,6 +442,8 @@ type repoCacheBackend interface {
 
 // Daemon is the local agent runtime that polls for and executes tasks.
 type Daemon struct {
+	monitoredTasks sync.Map // task ID -> *taskMonitor, active tasks only
+
 	cfg        Config
 	client     *Client
 	repoCache  repoCacheBackend
@@ -6025,6 +6027,7 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot int) {
 	// tasks routinely share one (#7326).
 	taskLog := d.logger.With("task", task.ID)
 	phaseRecorder := newTaskPhaseRecorder(taskLog.With("task_id", task.ID, "runtime_id", task.RuntimeID), time.Now)
+	defer d.attachMonitor(task, provider, phaseRecorder)()
 	ctx = withTaskPhaseRecorder(ctx, phaseRecorder)
 	phaseRecorder.Mark(taskPhaseClaimed)
 	defer phaseRecorder.Mark(taskPhaseFinished)
@@ -6524,6 +6527,7 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 		// Acquire call. Count the actual mutex wait even if the best-effort
 		// server status update below fails.
 		d.resourceWaitTasks.Add(1)
+		monitorFromContext(ctx).wait(true)
 		waitCounted = true
 		// Rendered to the user, so it names the directory rather than its path
 		// (see localDirectoryAssignment.DisplayName). The absolute path stays in
@@ -6565,6 +6569,9 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 		})
 	}
 	release, err = d.localPathLocks.Acquire(waitCtx, assignment.RealPath, task.ID, onWait)
+	if waitCounted {
+		monitorFromContext(ctx).wait(false)
+	}
 	if err != nil {
 		// If the wait was cut short because the server finalized the task
 		// (terminal state) or deleted the row, the row is already in a
@@ -8317,6 +8324,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			waitCtx, waitCancel := context.WithCancel(prepareCtx)
 			var cancelledByPoll <-chan struct{}
 			writerLock, lockErr := execenv.AcquireCodexSessionWriterLock(waitCtx, store, func() {
+				monitorFromContext(ctx).wait(true)
 				taskLog.Info("codex: waiting for prior task to release conversation session writer")
 				pollInterval := d.cancelPollInterval
 				if pollInterval == 0 {
@@ -8331,6 +8339,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 					}
 				}()
 			})
+			monitorFromContext(ctx).wait(false)
 			waitCancel()
 			if lockErr != nil {
 				return TaskResult{}, fmt.Errorf("acquire Codex conversation session writer: %w", lockErr)
@@ -8708,6 +8717,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			waitCounted := false
 			release, lockErr := d.localPathLocks.Acquire(waitCtx, localAssignment.RealPath, task.ID, func(holder string) {
 				d.resourceWaitTasks.Add(1)
+				monitorFromContext(ctx).wait(true)
 				waitCounted = true
 				reason := fmt.Sprintf("local_directory %s", localAssignment.AbsPath)
 				if holder != "" {
@@ -8730,6 +8740,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 				}()
 			})
 			if waitCounted {
+				monitorFromContext(ctx).wait(false)
 				d.resourceWaitTasks.Add(-1)
 			}
 			if lockErr != nil {
@@ -9243,6 +9254,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		thinkingLevel = task.Agent.ThinkingLevel
 		serviceTier = task.Agent.ServiceTier
 	}
+	requestedLevel := thinkingLevel
+	if deferCodexLevel(provider, model, requestedLevel, !usesCustomProfileCommand) {
+		thinkingLevel = ""
+	}
 	selection := resolveTaskModelSelection(ctx, provider, agent.NewCommand(entry.Path, profileFixedArgs),
 		taskModelSelection{Model: model, ThinkingLevel: thinkingLevel, ServiceTier: serviceTier}, taskLog)
 	model, thinkingLevel, serviceTier = selection.Model, selection.ThinkingLevel, selection.ServiceTier
@@ -9292,6 +9307,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		ClaudeSettingsPath:     env.ClaudeSettingsPath,
 		QwenpawWorkspace:       env.QwenpawWorkspace,
 	}
+	applyMonitorSelection(ctx, &execOpts, provider, !usesCustomProfileCommand, requestedLevel, selection)
 	// Some providers do not reliably load the per-task runtime config files we
 	// write into the task workdir:
 	//   - openclaw is pinned to the task workdir via the per-task config we
@@ -10117,6 +10133,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		}
 	}()
 	phaseRecorder := taskPhaseRecorderFromContext(ctx)
+	monitor := monitorFromContext(ctx)
 	// Wrap the caller's ctx so the idle watchdog (below) can interrupt both
 	// the agent subprocess (via the ctx passed to backend.Execute) AND the
 	// drain loop with a single cancel. Without this layer the backend would
@@ -10373,6 +10390,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 				// can't be misattributed to backend silence.
 				observedAt := time.Now().UTC()
 				lastActivityAt.Store(int64(awakeclock.Now()))
+				monitor.observe(msg, observedAt)
 				switch msg.Type {
 				case agent.MessageStatus:
 					// Persist the session/work_dir as soon as the backend

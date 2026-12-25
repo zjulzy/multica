@@ -130,6 +130,16 @@ type ExecOptions struct {
 	// the field rather than fail (so MUL-2339 can grow runtime support
 	// incrementally without breaking unrelated agents).
 	ThinkingLevel string
+	// PendingCodexLevel defers a saved effort until Codex identifies the
+	// effective model for a task with no explicit model.
+	PendingCodexLevel string
+	// OnCodexLevel reports the model and effort confirmed by thread setup.
+	// A different turn override leaves actual empty. Applied means selected
+	// for submission, not that the runtime confirmed the override.
+	OnCodexLevel func(model, actual string, applied bool)
+	// OnCodexActivity carries no command, message or tool arguments. A nonempty
+	// ID identifies the start or completion of an explicit agent wait.
+	OnCodexActivity func(waitID string, waiting bool)
 	// ServiceTier is a runtime-native Codex execution tier (for example
 	// "priority", displayed as Fast). "default" explicitly selects standard
 	// routing; empty means inherit local Codex config.
@@ -259,6 +269,8 @@ const (
 
 // Message is a unified event emitted by an agent during execution.
 type Message struct {
+	SummaryOnly bool `json:"-"` // Tool output does not contain the original result.
+
 	Type      MessageType
 	Content   string         // text content (Text, Error, Log)
 	Tool      string         // tool name (ToolUse, ToolResult)

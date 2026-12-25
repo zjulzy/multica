@@ -33,6 +33,8 @@ type taskPhaseSample struct {
 // diagnostic-only: Mark has no error path and callers must not use it to make
 // task-state decisions.
 type taskPhaseRecorder struct {
+	monitor *taskMonitor
+
 	logger *slog.Logger
 	now    func() time.Time
 
@@ -79,6 +81,7 @@ func (r *taskPhaseRecorder) Mark(phase taskPhase) taskPhaseSample {
 	}
 	r.marked[phase] = struct{}{}
 	r.previous = now
+	r.monitor.phase(sample, now)
 	if r.logger != nil {
 		r.logger.Info("task phase recorded",
 			"task_phase", phase,

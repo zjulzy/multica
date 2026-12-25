@@ -179,7 +179,14 @@ func (d *Daemon) runTaskSupplementLoop(ctx context.Context, session *agent.Sessi
 		// The adapter owns transport deadlines. Hook-based providers wait for a
 		// safe boundary, which can follow a long-running tool; run cancellation
 		// still aborts that wait and prevents late delivery.
+		monitor := monitorFromContext(ctx)
+		monitor.delivery("pending", time.Now())
 		injectErr := session.Supplement(ctx, formatTaskSupplementInstruction(supplement.AuthorType, supplement.AuthorName, supplement.Content))
+		if injectErr == nil {
+			monitor.delivery("delivered", time.Now())
+		} else {
+			monitor.delivery("failed", time.Now())
+		}
 		reason := taskSupplementFailureReason(ctx, injectErr)
 		if injectErr != nil {
 			// Raw provider/Go diagnostics remain local. Workspace-visible state is

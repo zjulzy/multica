@@ -628,8 +628,13 @@ func (b *claudeBackend) handleUser(msg claudeSDKMessage, ch chan<- Message) bool
 					sawAsyncLaunch = true
 				}
 			}
+			status := ""
+			if block.IsError {
+				status = "failed"
+			}
 			trySend(ch, Message{
 				Type:   MessageToolResult,
+				Status: status,
 				CallID: block.ToolUseID,
 				Output: resultStr,
 			})
@@ -1120,6 +1125,7 @@ func claudeUsageHasTokens(input, output, cacheRead, cacheWrite int64) bool {
 }
 
 type claudeContentBlock struct {
+	IsError   bool            `json:"is_error,omitempty"`
 	Type      string          `json:"type"`
 	Text      string          `json:"text,omitempty"`
 	Thinking  string          `json:"thinking,omitempty"`

@@ -1284,6 +1284,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		activeLaunches:           activeLaunches,
 		notificationProtocol:     "unknown",
 		acceptNotification:       turnNotificationGate.accept,
+		onMonitorActivity:        opts.OnCodexActivity,
 		guardianRateLimitCircuit: &codexGuardianRateLimitCircuit{},
 		onGuardianRateLimit: func() {
 			guardianRateLimitTripped.Store(true)
@@ -1621,12 +1622,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			"threadId": threadID,
 			"input":    codexTurnInput(prompt, opts.ResumeExpected, resumed, opts.ResumeContinuityNotice),
 		}
-		// Per-turn reasoning override. Mirrors the per-thread injection in
-		// startOrResumeThread; keeping both in sync is enforced by the
-		// shared `codexReasoningInjection` fixture in codex_test.go (see
-		// MUL-2339 — Trump's constraint that the three injection points
-		// must not drift independently).
-		applyCodexReasoningEffort(turnParams, opts.ThinkingLevel)
+		applyCodexReasoningEffort(turnParams, c.turnLevel)
 		applyCodexServiceTier(turnParams, opts.ServiceTier)
 		waitingForTurn := true
 		var timeoutDiagnostic codexTimeoutDiagnostic
@@ -2051,6 +2047,7 @@ func (c *codexClient) startOrResumeThread(ctx context.Context, opts ExecOptions,
 					"latency", time.Since(c.threadSetupStarted).Round(time.Millisecond).String(),
 					"latency_ms", time.Since(c.threadSetupStarted).Milliseconds(),
 				)
+				c.turnLevel = c.resolveTurnLevel(ctx, opts, resumeResult)
 				return threadID, true, nil
 			}
 			logger.Warn("codex thread/resume returned no thread ID; falling back to thread/start", "prior_thread_id", priorThreadID)
@@ -2117,6 +2114,7 @@ func (c *codexClient) startOrResumeThread(ctx context.Context, opts ExecOptions,
 		"latency_ms", time.Since(c.threadSetupStarted).Milliseconds(),
 	)
 	c.trySetThreadName(ctx, threadID, opts.ThreadName, logger)
+	c.turnLevel = c.resolveTurnLevel(ctx, opts, startResult)
 	return threadID, false, nil
 }
 
@@ -2418,6 +2416,7 @@ type codexClient struct {
 	activeLaunches         int64
 	threadSetupMethod      string
 	threadSetupStarted     time.Time
+	turnLevel              string
 	threadIDMu             sync.RWMutex
 	threadID               string
 	turnIDMu               sync.RWMutex
@@ -2435,6 +2434,7 @@ type codexClient struct {
 	// Result.Output fallbacks must use this callback rather than the last chunk.
 	onAgentMessage           func(text, phase string)
 	onSemanticActivity       func(description string)
+	onMonitorActivity        func(waitID string, waiting bool)
 	onTurnDone               func(aborted bool)
 	guardianRateLimitCircuit *codexGuardianRateLimitCircuit
 	onGuardianRateLimit      func()
@@ -3331,6 +3331,16 @@ func truncateUTF8(s string, max int) string {
 	return strings.ToValidUTF8(s[:max], "")
 }
 
+func codexCommandResultStatus(item map[string]any) string {
+	status, _ := item["status"].(string)
+	success, known := item["success"].(bool)
+	if status == "failed" || status == "declined" || (known && !success) ||
+		codexInt64(item, "exitCode", "exit_code") != 0 {
+		return "failed"
+	}
+	return ""
+}
+
 // codexNormalizePatchStatus maps both protocols' status spellings onto one
 // snake_case vocabulary: the legacy enum is already snake_case
 // (completed/failed/declined) while the v2 enum is camelCase and adds
@@ -3464,6 +3474,7 @@ func (c *codexClient) handleEvent(msg map[string]any) {
 				Tool:   "exec_command",
 				CallID: callID,
 				Output: output,
+				Status: codexCommandResultStatus(msg),
 			})
 		}
 	case "patch_apply_begin":
@@ -3495,10 +3506,12 @@ func (c *codexClient) handleEvent(msg map[string]any) {
 		changes := codexNormalizeLegacyChanges(msg["changes"])
 		if c.onMessage != nil {
 			c.onMessage(Message{
-				Type:   MessageToolResult,
-				Tool:   "patch_apply",
-				CallID: callID,
-				Output: codexPatchResultOutput(codexNormalizePatchStatus(status), changes, stdout, stderr),
+				Type:        MessageToolResult,
+				Tool:        "patch_apply",
+				CallID:      callID,
+				Output:      codexPatchResultOutput(codexNormalizePatchStatus(status), changes, stdout, stderr),
+				Status:      codexNormalizePatchStatus(status),
+				SummaryOnly: true,
 			})
 		}
 	case "task_complete":
@@ -3777,6 +3790,14 @@ func (c *codexClient) handleItemNotification(method string, params map[string]an
 		itemType = "agentMessage"
 		itemID, _ = params["itemId"].(string)
 	}
+	if isCodexItemProgressActivity(method) && c.onMonitorActivity != nil {
+		tool, _ := item["tool"].(string)
+		if itemType == "collabAgentToolCall" && (tool == "wait" || tool == "waitAgent") && (method == "item/started" || method == "item/completed") {
+			c.onMonitorActivity(itemID, method == "item/started")
+		} else {
+			c.onMonitorActivity("", false)
+		}
+	}
 	if isCodexItemProgressActivity(method) && c.onSemanticActivity != nil {
 		c.onSemanticActivity(describeCodexItemProgressActivity(method, itemType, itemID))
 	}
@@ -3811,6 +3832,7 @@ func (c *codexClient) handleItemNotification(method string, params map[string]an
 				Tool:   "exec_command",
 				CallID: itemID,
 				Output: output,
+				Status: codexCommandResultStatus(item),
 			})
 		}
 
@@ -3829,10 +3851,12 @@ func (c *codexClient) handleItemNotification(method string, params map[string]an
 		changes := codexNormalizeRawChanges(item["changes"])
 		if c.onMessage != nil {
 			c.onMessage(Message{
-				Type:   MessageToolResult,
-				Tool:   "patch_apply",
-				CallID: itemID,
-				Output: codexPatchResultOutput(codexNormalizePatchStatus(status), changes, "", ""),
+				Type:        MessageToolResult,
+				Tool:        "patch_apply",
+				CallID:      itemID,
+				Output:      codexPatchResultOutput(codexNormalizePatchStatus(status), changes, "", ""),
+				Status:      codexNormalizePatchStatus(status),
+				SummaryOnly: true,
 			})
 		}
 
@@ -3850,11 +3874,12 @@ func (c *codexClient) handleItemNotification(method string, params map[string]an
 		status, _ := item["status"].(string)
 		if c.onMessage != nil {
 			c.onMessage(Message{
-				Type:   MessageToolResult,
-				Tool:   codexMCPToolName(item),
-				CallID: itemID,
-				Output: codexMCPToolResultOutput(item),
-				Status: codexNormalizePatchStatus(status),
+				Type:        MessageToolResult,
+				Tool:        codexMCPToolName(item),
+				CallID:      itemID,
+				Output:      codexMCPToolResultOutput(item),
+				SummaryOnly: true,
+				Status:      codexNormalizePatchStatus(status),
 			})
 		}
 

@@ -116,7 +116,17 @@ func TestTaskSupplementLoopAcknowledgesBeforeTurnEnds(t *testing.T) {
 			}
 			wakeup, unsubscribe := d.taskSupplementSignals.subscribe("task-ack")
 			defer unsubscribe()
-			d.runTaskSupplementLoop(t.Context(), session, "task-ack", wakeup, d.logger)
+			rec := newTaskPhaseRecorder(nil, time.Now)
+			defer d.attachMonitor(Task{ID: "task-ack"}, "codex", rec)()
+			d.runTaskSupplementLoop(withTaskPhaseRecorder(t.Context(), rec), session, "task-ack", wakeup, d.logger)
+			snapshot := rec.monitor.snapshot(time.Now(), true)
+			want := "delivered"
+			if tc.err != nil {
+				want = "failed"
+			}
+			if snapshot.Supplement != want || snapshot.SupplementMs == nil {
+				t.Fatalf("delivery snapshot = %+v", snapshot)
+			}
 			if injections != 1 {
 				t.Fatalf("injections = %d, want 1", injections)
 			}

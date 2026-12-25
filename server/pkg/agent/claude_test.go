@@ -163,6 +163,14 @@ func TestClaudeHandleAssistantToolUse(t *testing.T) {
 	}
 }
 
+func TestClaudeMonitorToolFailure(t *testing.T) {
+	ch := make(chan Message, 1)
+	(&claudeBackend{}).handleUser(claudeSDKMessage{Message: json.RawMessage(`{"content":[{"type":"tool_result","tool_use_id":"a","is_error":true,"content":"failure"}]}`)}, ch)
+	if len(ch) != 1 || (<-ch).Status != "failed" {
+		t.Fatal("explicit tool error not reported")
+	}
+}
+
 func TestClaudeHandleUserToolResult(t *testing.T) {
 	t.Parallel()
 
