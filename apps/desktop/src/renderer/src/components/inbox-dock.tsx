@@ -26,6 +26,7 @@ type InboxView = InboxSurfaceController["view"];
 
 interface DesktopInboxDockLayoutProps {
   children: ReactNode;
+  overlays?: ReactNode;
   enabled: boolean;
   workspaceId: string | null;
   workspaceSlug?: string | null;
@@ -110,6 +111,7 @@ function DockInboxSurface({
 
 export function DesktopInboxDockLayout({
   children,
+  overlays,
   enabled,
   workspaceId,
   workspaceSlug,
@@ -322,6 +324,9 @@ export function DesktopInboxDockLayout({
     <ChatDockVisibilityProvider value={chatVisible}>
     <div data-slot="dock-region" className="relative flex min-h-0 flex-1 flex-col">
     <div ref={mainContentRef} data-testid="dock-main-content" className="isolate flex min-h-0 flex-1 flex-col">{children}</div>
+    {/* Keep page controls below the Dock. Floating controls must also stack above
+        the pinned webview, which is a sibling of this entire region. */}
+    {overlays}
     {enabled && workspaceId && <>
     <div aria-hidden data-testid="dock-collapsed-spacer" className="h-9 shrink-0" />
     <div ref={dockAlignmentRef} data-testid="dock-alignment" className="pointer-events-none absolute inset-0 z-10 min-h-0">

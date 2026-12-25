@@ -436,6 +436,13 @@ export function DesktopShell() {
                         (MUL-6404). */}
                     <NavigationProgress />
                     <LightweightInboxProvider value={{ enabled: lightweightInboxEnabled, replyLimit: lightweightInboxReplyLimit }}><MaybeEmbeddedGuestHost headerTarget={singleTabMode ? headerSlot : null}><DesktopInboxDockLayout
+                      overlays={slug && (
+                        <>
+                          <FloatingChat placement="top" />
+                          <StarPrompt />
+                          <WhatsNewDeck />
+                        </>
+                      )}
                       onChatVisibleChange={setChatDockVisible}
                       enabled={inboxDockEnabled || temporaryDockVisible}
                       workspaceId={resolvedWorkspace?.id ?? null}
@@ -449,9 +456,6 @@ export function DesktopShell() {
                       <PageHeaderPortalProvider value={singleTabMode ? headerSlot : null}>
                         <TabContent />
                       </PageHeaderPortalProvider>
-                      {slug && <FloatingChat placement="top" />}
-                      {slug && <StarPrompt />}
-                      {slug && <WhatsNewDeck />}
                     </DesktopInboxDockLayout></MaybeEmbeddedGuestHost></LightweightInboxProvider>
                   </MainCanvas>
                 </div>

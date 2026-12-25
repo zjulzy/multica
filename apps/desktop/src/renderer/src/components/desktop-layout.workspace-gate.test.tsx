@@ -123,7 +123,7 @@ vi.mock("@multica/views/chat", () => ({
 vi.mock("@multica/views/star-prompt", () => ({
   StarPrompt: () => <div data-testid="star-prompt" />,
 }));
-vi.mock("@multica/views/whats-new", () => ({ WhatsNewDeck: () => null }));
+vi.mock("@multica/views/whats-new", () => ({ WhatsNewDeck: () => <div data-testid="whats-new" /> }));
 
 vi.mock("./tab-bar", () => ({ TabBar: () => null }));
 vi.mock("./window-overlay", () => ({ WindowOverlay: () => null }));
@@ -180,6 +180,17 @@ describe("DesktopShell workspace gating", () => {
     expect(queryByRole("status", { name: /loading workspace/i })).toBeNull();
   });
 
+  it("keeps floating controls outside the isolated page that sits behind pinned issues", () => {
+    const { getByTestId } = renderShell();
+    const page = getByTestId("dock-main-content");
+    const region = page.closest('[data-slot="dock-region"]');
+    expect(page).toHaveClass("isolate");
+    expect(page).toContainElement(getByTestId("tab-content"));
+    for (const id of ["floating-chat", "star-prompt", "whats-new"]) {
+      expect(getByTestId(id).parentElement).toBe(region);
+    }
+  });
+
   it("keeps traffic-light clearance and a loading shell while the slug is unresolved", () => {
     state.currentSlug = null;
 
@@ -212,6 +223,8 @@ describe("DesktopShell workspace gating", () => {
     expect(queryByTestId("global-shortcuts")).toBeNull();
     expect(queryByTestId("modal-registry")).toBeNull();
     expect(queryByTestId("floating-chat")).toBeNull();
+    expect(queryByTestId("star-prompt")).toBeNull();
+    expect(queryByTestId("whats-new")).toBeNull();
     expect(queryByTestId("tab-content")).not.toBeNull();
   });
 
