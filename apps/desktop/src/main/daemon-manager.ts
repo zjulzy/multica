@@ -22,6 +22,8 @@ import type {
   LocalRuntimeProbe,
 } from "../shared/daemon-types";
 import { daemonStatusAlive } from "../shared/daemon-types";
+import { DAEMON_MONITOR_CHANNEL } from "../shared/daemon-monitor";
+import { getDaemonMonitor, type MonitorAccess } from "./daemon-monitor";
 import { ensureManagedCli, managedCliPath } from "./cli-bootstrap";
 import { decideVersionAction } from "./version-decision";
 import { createDaemonQuitHandler } from "./daemon-quit";
@@ -210,6 +212,7 @@ async function fetchHealthAtPort(
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(`http://127.0.0.1:${port}/health`, {
+      redirect: "error",
       signal: controller.signal,
     });
     if (!res.ok) return null;
@@ -1466,6 +1469,7 @@ export function setupDaemonManager(
     const window = windowGetter();
     return window ? [window] : [];
   },
+  monitor?: MonitorAccess,
 ): void {
   getMainWindow = windowGetter;
   getStatusWindows = statusWindowsGetter;
@@ -1509,6 +1513,16 @@ export function setupDaemonManager(
     return lifecycleOperations.runForeground(() => restartDaemon());
   });
   ipcMain.handle("daemon:get-status", () => fetchHealth());
+  ipcMain.handle(DAEMON_MONITOR_CHANNEL, (event, input: unknown) => {
+    if (readOnlyPreview || !monitor) return { status: "unavailable" };
+    return getDaemonMonitor(event, input, monitor, {
+      windows: getStatusWindows,
+      currentProfile: () => targetApiBaseUrl === monitor.apiUrl ? activeProfile?.name ?? null : null,
+      readConfig: readProfileConfig,
+      readUserId: readProfileUserId,
+      probe: fetchHealthAtPort,
+    });
+  });
   ipcMain.handle("daemon:probe-runtimes", () => probeLocalRuntimes());
   ipcMain.handle("daemon:focus-environment", (_e, key: unknown) => readOnlyPreview ? { ok: false, reason: "unavailable" } : focusEnvironment(key));
   // The host's OS name, available regardless of daemon state. The Runtimes

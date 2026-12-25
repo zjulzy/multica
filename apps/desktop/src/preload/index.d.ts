@@ -1,4 +1,5 @@
 import { ElectronAPI } from "@electron-toolkit/preload";
+import type { MonitorRequest, MonitorSnapshot } from "../shared/daemon-monitor";
 import type { RuntimeConfigResult } from "../shared/runtime-config";
 import type { NavigationGesture } from "../shared/navigation-gestures";
 import type { ContextMenuCommand, ContextMenuRequest } from "../shared/context-menu";
@@ -70,6 +71,7 @@ interface DesktopAPI {
   p4ChangeFiles: (ids: string[], client: string, change: string) => Promise<Record<string, string>[]>;
   p4FileDiff: (ids: string[], client: string, change: string, file: string, fullContext?: boolean) => Promise<string>;
   p4RevertFile: (ids: string[], client: string, change: string, file: string) => Promise<boolean>;
+  getDaemonMonitor: (request: MonitorRequest) => Promise<MonitorSnapshot>;
   getDesktopPerformanceSnapshot: () => Promise<import("../shared/performance-monitor").DesktopPerformanceSnapshot>;
   switchLiworkSession: (sessionId: string) => Promise<void>;
   /** App version + normalized OS, captured synchronously at preload time. */
@@ -223,7 +225,7 @@ interface DesktopAPI {
     request: IssueWindowRequest,
   ) => Promise<{ ok: true } | { ok: false; reason: "invalid_request" }>;
   /** Tell main which workspace this main window shows (null while none). */
-  reportWindowWorkspace: (workspaceSlug: string | null) => void;
+  reportWindowWorkspace: (workspaceSlug: string | null, workspaceId: string | null) => void;
   /** Workspaces shown by the other main windows (synchronous). */
   getOtherWindowWorkspaces: () => string[];
   /** Hand a workspace (and optionally a path inside it) to the other main

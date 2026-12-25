@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { electronAPI } from "@electron-toolkit/preload";
+import { DAEMON_MONITOR_CHANNEL, type MonitorRequest, type MonitorSnapshot } from "../shared/daemon-monitor";
 import type { RuntimeConfigResult } from "../shared/runtime-config";
 import type { FreezeBreadcrumb } from "../shared/freeze-breadcrumb";
 import type {
@@ -219,6 +220,8 @@ const desktopAPI = {
   p4ChangeFiles: (ids: string[], client: string, change: string) => ipcRenderer.invoke("p4-dock:files", ids, client, change),
   p4FileDiff: (ids: string[], client: string, change: string, file: string, fullContext?: boolean) => ipcRenderer.invoke("p4-dock:diff", ids, client, change, file, fullContext),
   p4RevertFile: (ids: string[], client: string, change: string, file: string) => ipcRenderer.invoke("p4-dock:revert", ids, client, change, file),
+  getDaemonMonitor: (request: MonitorRequest): Promise<MonitorSnapshot> =>
+    ipcRenderer.invoke(DAEMON_MONITOR_CHANNEL, request),
   getDesktopPerformanceSnapshot: () => ipcRenderer.invoke("performance:desktop-snapshot"),
   switchLiworkSession: (sessionId: string) => ipcRenderer.invoke("liwork:switch-session", sessionId),
   /** App version + normalized OS. Read once at preload time so the renderer
@@ -439,8 +442,8 @@ const desktopAPI = {
   openIssueWindow: (request: IssueWindowRequest) =>
     ipcRenderer.invoke("window:open-issue", request),
   /** Tell main which workspace this main window shows (null while none). */
-  reportWindowWorkspace: (workspaceSlug: string | null) =>
-    ipcRenderer.send(WINDOW_WORKSPACE_REPORT_CHANNEL, workspaceSlug),
+  reportWindowWorkspace: (workspaceSlug: string | null, workspaceId: string | null) =>
+    ipcRenderer.send(WINDOW_WORKSPACE_REPORT_CHANNEL, workspaceSlug, workspaceId),
   /** Workspaces shown by the other main windows. Sync so routing decisions
    *  inside click handlers can consult it. */
   getOtherWindowWorkspaces: (): string[] => {

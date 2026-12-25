@@ -1,6 +1,6 @@
 import { Switch } from "@multica/ui/components/ui/switch";
 import { useEffect, useState } from "react";
-import { useT } from "@multica/views/i18n";
+import { useLocale, useT } from "@multica/views/i18n";
 import { SettingsCard, SettingsRow, SettingsTab } from "@multica/views/settings";
 import { useDesktopPrefsStore } from "@/stores/desktop-prefs-store";
 import { useTheme } from "@multica/ui/components/common/theme-provider";
@@ -42,6 +42,9 @@ export function AppearanceSettingsTab() {
   const setLiworkMonitorEnabled = useDesktopPrefsStore((s) => s.setLiworkMonitorEnabled);
   const performanceMonitorEnabled = useDesktopPrefsStore((s) => s.performanceMonitorEnabled);
   const setPerformanceMonitorEnabled = useDesktopPrefsStore((s) => s.setPerformanceMonitorEnabled);
+  const daemonAlertsLabel = useLocale().startsWith("zh") ? "守护进程异常提醒" : "Daemon alerts";
+  const daemonAlertsEnabled = useDesktopPrefsStore((s) => s.daemonAlertsEnabled);
+  const setDaemonAlertsEnabled = useDesktopPrefsStore((s) => s.setDaemonAlertsEnabled);
   const pinnedIssueCacheEnabled = useDesktopPrefsStore((s) => s.pinnedIssueCacheEnabled);
   const setPinnedIssueCacheEnabled = useDesktopPrefsStore((s) => s.setPinnedIssueCacheEnabled);
 
@@ -59,6 +62,9 @@ export function AppearanceSettingsTab() {
         </SettingsRow>
         <SettingsRow label={t(($) => $.desktop.appearance.performance_title)} description={t(($) => $.desktop.appearance.performance_description)}>
           <Switch checked={performanceMonitorEnabled} onCheckedChange={setPerformanceMonitorEnabled} aria-label={t(($) => $.desktop.appearance.performance_title)} />
+        </SettingsRow>
+        <SettingsRow label={daemonAlertsLabel}>
+          <Switch checked={daemonAlertsEnabled} onCheckedChange={setDaemonAlertsEnabled} aria-label={daemonAlertsLabel} />
         </SettingsRow>
         <SettingsRow label={t(($) => $.desktop.appearance.liwork_title)} description={t(($) => $.desktop.appearance.liwork_description)}>
           <Switch checked={liworkMonitorEnabled} onCheckedChange={setLiworkMonitorEnabled} aria-label={t(($) => $.desktop.appearance.liwork_title)} />

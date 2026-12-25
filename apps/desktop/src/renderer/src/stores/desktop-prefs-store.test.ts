@@ -13,6 +13,20 @@ beforeEach(() => {
 });
 
 describe("desktop prefs store", () => {
+  it("enables daemon alerts for older profiles and persists opting out separately", async () => {
+    localStorage.setItem("multica_desktop_prefs", JSON.stringify({
+      state: { performanceMonitorEnabled: false }, version: 12,
+    }));
+    await useDesktopPrefsStore.persist.rehydrate();
+    expect(useDesktopPrefsStore.getState().daemonAlertsEnabled).toBe(true);
+    useDesktopPrefsStore.getState().setDaemonAlertsEnabled(false);
+    const saved = JSON.parse(localStorage.getItem("multica_desktop_prefs") ?? "{}");
+    expect(saved.state.daemonAlertsEnabled).toBe(false);
+    expect(saved.state.performanceMonitorEnabled).toBe(false);
+    await useDesktopPrefsStore.persist.rehydrate();
+    expect(useDesktopPrefsStore.getState().daemonAlertsEnabled).toBe(false);
+  });
+
   it("enables the performance entry for existing preferences and persists changes", async () => {
     localStorage.setItem("multica_desktop_prefs", JSON.stringify({ state: {}, version: 10 }));
     await useDesktopPrefsStore.persist.rehydrate();

@@ -41,6 +41,7 @@ const translations = {
 };
 
 vi.mock("@multica/views/i18n", () => ({
+  useLocale: () => "en",
   useT: () => ({
     t: (selector: (resources: typeof translations) => string) => selector(translations),
   }),
@@ -62,6 +63,7 @@ describe("AppearanceSettingsTab", () => {
       sidebarFontSize: "standard",
       pinnedIssueCacheEnabled: true,
       performanceMonitorEnabled: true,
+      daemonAlertsEnabled: true,
     });
   });
 
@@ -87,6 +89,15 @@ describe("AppearanceSettingsTab", () => {
     expect(
       screen.getByRole("switch", { name: "Bottom inbox panel" }),
     ).toBeChecked();
+  });
+
+  it("controls the daemon alert preference independently of the performance entry", () => {
+    render(<AppearanceSettingsTab />);
+    const toggle = screen.getByRole("switch", { name: "Daemon alerts" });
+    expect(toggle).toBeChecked();
+    fireEvent.click(toggle);
+    expect(useDesktopPrefsStore.getState().daemonAlertsEnabled).toBe(false);
+    expect(useDesktopPrefsStore.getState().performanceMonitorEnabled).toBe(true);
   });
 
   it("allows hiding the performance entry", () => {

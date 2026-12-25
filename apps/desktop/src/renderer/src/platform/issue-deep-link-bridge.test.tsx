@@ -26,7 +26,7 @@ vi.mock("@multica/core/auth", () => ({
   ),
 }));
 vi.mock("@multica/core/workspace", () => ({
-  useWorkspaceList: () => ({ ready: state.ready, workspaces: [{ slug: "acme" }, { slug: "other" }] }),
+  useWorkspaceList: () => ({ ready: state.ready, workspaces: [{ slug: "acme", id: "ws-1" }, { slug: "other", id: "ws-2" }] }),
 }));
 const { error } = vi.hoisted(() => ({ error: vi.fn() }));
 vi.mock("sonner", () => ({ toast: { error } }));
@@ -65,6 +65,7 @@ beforeEach(() => {
     configurable: true,
     value: {
       runtimeConfig: { ok: true, config: { appUrl: "https://tasks.example" } },
+      reportWindowWorkspace: vi.fn(),
       onIssueOpen: subscribe,
       focusWorkspaceWindow,
       onOpenWorkspacePath: (callback: (request: WorkspacePathRequest) => void) => {
@@ -75,6 +76,23 @@ beforeEach(() => {
   });
   useTabStore.getState().reset();
   useTabStore.getState().switchWorkspace("acme");
+});
+
+describe("WorkspaceWindowBridge", () => {
+  it("reports the active workspace ID only for a signed-in member with a loaded workspace list", () => {
+    state.ready = false;
+    const { rerender } = render(ui(<WorkspaceWindowBridge />));
+    const report = window.desktopAPI.reportWindowWorkspace;
+    expect(report).toHaveBeenLastCalledWith("acme", null);
+    state.ready = true;
+    rerender(ui(<WorkspaceWindowBridge />));
+    expect(report).toHaveBeenLastCalledWith("acme", "ws-1");
+    act(() => useTabStore.getState().switchWorkspace("other"));
+    expect(report).toHaveBeenLastCalledWith("other", "ws-2");
+    state.authenticated = false;
+    rerender(ui(<WorkspaceWindowBridge />));
+    expect(report).toHaveBeenLastCalledWith("other", null);
+  });
 });
 
 describe("IssueDeepLinkBridge", () => {

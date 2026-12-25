@@ -21,17 +21,20 @@ import {
 export function WorkspaceWindowBridge() {
   const { t } = useT("layout");
   const user = useAuthStore((s) => s.user);
-  const { workspaces } = useWorkspaceList({ enabled: !!user });
+  const { workspaces, ready } = useWorkspaceList({ enabled: !!user });
   const activeWorkspaceSlug = useTabStore((s) => s.activeWorkspaceSlug);
 
+  const workspaceId = user && ready
+    ? workspaces.find((item) => item.slug === activeWorkspaceSlug)?.id ?? null
+    : null;
   const latest = useRef({ workspaces, t });
   useEffect(() => {
     latest.current = { workspaces, t };
   }, [workspaces, t]);
 
   useEffect(() => {
-    window.desktopAPI.reportWindowWorkspace?.(activeWorkspaceSlug);
-  }, [activeWorkspaceSlug]);
+    window.desktopAPI.reportWindowWorkspace?.(activeWorkspaceSlug, workspaceId);
+  }, [activeWorkspaceSlug, workspaceId]);
 
   useEffect(
     () =>

@@ -177,6 +177,7 @@ function freezeBreadcrumbPath(): string {
 }
 
 const mainWindows = new MainWindowRegistry<BrowserWindow>();
+const windowWorkspaceIds = new WeakMap<BrowserWindow, string>();
 const issueWindows = new Set<BrowserWindow>();
 const authSessionCoordinator = new AuthSessionCoordinator<BrowserWindow>(
   (window) => {
@@ -371,13 +372,13 @@ function getSystemLocale(): string {
   return app.getPreferredSystemLanguages()[0] ?? "en";
 }
 
+const rendererEntry = join(__dirname, "../renderer/index.html");
+const rendererURL = is.dev && process.env["ELECTRON_RENDERER_URL"]
+  ? process.env["ELECTRON_RENDERER_URL"]
+  : pathToFileURL(rendererEntry).toString();
+
 function loadRenderer(window: BrowserWindow): void {
   installWindowForegroundEvents(window);
-  const rendererEntry = join(__dirname, "../renderer/index.html");
-  const rendererURL =
-    is.dev && process.env["ELECTRON_RENDERER_URL"]
-      ? process.env["ELECTRON_RENDERER_URL"]
-      : pathToFileURL(rendererEntry).toString();
 
   // Installed before the load so the very first navigation is already covered.
   // Both the main window and every issue window load through here, so guarding
@@ -960,11 +961,13 @@ if (!gotTheLock) {
 
     // Each main window reports the workspace it shows, so routing by
     // workspace and the restored session follow in-window switches.
-    ipcMain.on(WINDOW_WORKSPACE_REPORT_CHANNEL, (event, value: unknown) => {
+    ipcMain.on(WINDOW_WORKSPACE_REPORT_CHANNEL, (event, value: unknown, workspaceId: unknown) => {
       const window = BrowserWindow.fromWebContents(event.sender);
-      if (!window || !mainWindows.has(window)) return;
+      if (!window || !mainWindows.has(window) || event.senderFrame !== window.webContents.mainFrame) return;
       const workspaceSlug = value === null ? null : parseWorkspaceSlug(value);
       if (value !== null && !workspaceSlug) return;
+      if (workspaceSlug && typeof workspaceId === "string") windowWorkspaceIds.set(window, workspaceId);
+      else windowWorkspaceIds.delete(window);
       if (mainWindows.setWorkspace(window, workspaceSlug)) {
         scheduleWindowSessionSave();
       }
@@ -1164,6 +1167,14 @@ if (!gotTheLock) {
     setupDaemonManager(
       () => mainWindows.mostRecent(),
       () => mainWindows.all(),
+      {
+        rendererUrl: rendererURL,
+        apiUrl: runtimeConfigResult.ok ? runtimeConfigResult.config.apiUrl : "",
+        session: (window) => ({
+          userId: authSessionCoordinator.currentMainUserId(window),
+          workspaceId: windowWorkspaceIds.get(window) ?? null,
+        }),
+      },
     );
     setupLocalDirectory(() => mainWindows.mostRecent());
     setupThemeFolder();
