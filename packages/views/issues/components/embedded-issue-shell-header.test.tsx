@@ -5,12 +5,12 @@ import type { Issue } from "@multica/core/types";
 const mock = vi.hoisted(() => ({ pin: vi.fn(), update: vi.fn() }));
 vi.mock("@tanstack/react-query", () => ({ useQuery: () => ({ data: null }) }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "workspace" }));
-vi.mock("@multica/core/paths", () => ({ useWorkspacePaths: () => ({ issueDetail: (id: string) => `/issue/${id}`, projectDetail: (id: string) => `/project/${id}`, issues: () => "/issues" }) }));
+vi.mock("@multica/core/paths", () => ({ issueRouteRef: (issue: Issue) => issue.identifier, useWorkspacePaths: () => ({ issueDetail: (id: string) => `/issue/${id}`, projectDetail: (id: string) => `/project/${id}`, issues: () => "/issues" }) }));
 vi.mock("@multica/core/workspace/actor-directory", () => ({ ActorDirectoryBoundary: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 vi.mock("@multica/core/issues", () => ({ issueBehavesAsAny: () => false }));
 vi.mock("@multica/core/issues/queries", () => ({ issueDetailOptions: () => ({ queryKey: ["issue"] }) }));
 vi.mock("@multica/core/projects/queries", () => ({ projectDetailOptions: () => ({ queryKey: ["project"] }) }));
-vi.mock("../../i18n", () => ({ useT: (name: string) => ({ t: (select: (x: unknown) => string) => select(name === "common" ? { more_actions: "More" } : { detail: { unpin_tooltip: "Unpin", pin_tooltip: "Pin", sidebar_tooltip: "Properties" } }) }) }));
+vi.mock("../../i18n", () => ({ useT: (name: string) => ({ t: (select: (x: unknown) => string) => select(name === "common" ? { more_actions: "More" } : { actions: { unpin_from_sidebar: "Unpin", pin_to_sidebar: "Pin" }, wakeups: { title: "Wakeups" }, detail: { sidebar_tooltip: "Properties" } }) }) }));
 vi.mock("../../navigation", () => ({ AppLink: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a> }));
 vi.mock("../../projects/components/project-icon", () => ({ ProjectIcon: () => null }));
 vi.mock("../../layout/panels/show-in-sidebar", () => ({ useShowInSidebar: () => undefined }));
@@ -19,11 +19,10 @@ vi.mock("@multica/ui/components/common/icon-button", () => ({ IconButton: ({ lab
 vi.mock("../actions", () => ({
   useIssueActions: () => ({ isPinned: true, togglePin: mock.pin, updateField: mock.update }),
   useArchivedInboxItemId: () => undefined,
-  IssueInboxActions: () => <span>Inbox actions</span>,
+  IssueSnoozeBar: () => <span>Inbox actions</span>,
   IssueActionsDropdown: ({ issue }: { issue: Issue }) => <span>Menu for {issue.identifier}</span>,
 }));
 vi.mock("./issue-agent-header-chip", () => ({ IssueAgentHeaderChip: ({ onJumpToRun }: { onJumpToRun: (id: string) => void }) => <button onClick={() => onJumpToRun("task-1")}>Run</button> }));
-vi.mock("./issue-wakeup-header-chip", () => ({ IssueWakeupHeaderChip: ({ onOpen }: { onOpen: () => void }) => <button onClick={onOpen}>Wakeups</button> }));
 
 import { EmbeddedIssueShellHeader } from "./embedded-issue-shell-header";
 

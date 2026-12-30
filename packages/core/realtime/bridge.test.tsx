@@ -12,7 +12,7 @@ describe("websocket context bridge", () => {
     function Probe() { useWSEvent("comment:created", () => {}); return null; }
     const subscribeStatus = vi.fn(() => vi.fn());
     const getStatus = () => "connected" as const;
-    const { unmount } = render(<WSContextBridge value={{ subscribe, onReconnect, subscribeStatus, getStatus }}><Probe /></WSContextBridge>);
+    const { unmount } = render(<WSContextBridge value={{ collabUrl: "ws://localhost/collab", subscribeTask: vi.fn(() => vi.fn()), subscribe, onReconnect, subscribeStatus, getStatus }}><Probe /></WSContextBridge>);
     expect(subscribe).toHaveBeenCalledWith("comment:created", expect.any(Function));
     unmount();
     expect(unsubscribe).toHaveBeenCalledTimes(1);

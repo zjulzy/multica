@@ -1,13 +1,13 @@
 import { useState } from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { JUMP_FOLLOW_MS, useJumpToLatest } from "./use-jump-to-latest";
+import { JUMP_FOLLOW_MS, useJumpToLatest, useTimelineTailAway } from "./use-jump-to-latest";
 
 let resizeCallback: ResizeObserverCallback;
 const disconnect = vi.fn();
 function Harness({ metrics }: { metrics: { scrollHeight: number; clientHeight: number } }) {
   const [element, setElement] = useState<HTMLDivElement | null>(null);
-  const { visible, jump, jumpToTop } = useJumpToLatest(element);
+  const { visible, jump, jumpToTop, cancel } = useJumpToLatest(element);
   return <div data-testid="scroller" ref={(node) => {
     if (!node || node === element) return;
     let top = 0;
@@ -17,7 +17,7 @@ function Harness({ metrics }: { metrics: { scrollHeight: number; clientHeight: n
       scrollTop: { configurable: true, get: () => top, set: (value: number) => { top = Math.max(0, Math.min(value, metrics.scrollHeight - metrics.clientHeight)); } },
     });
     setElement(node);
-  }}><div data-testid="content" />{visible && <><button onClick={jump}>latest</button><button onClick={jumpToTop}>top</button></>}</div>;
+  }}><div data-testid="content" />{visible && <><button onClick={jump}>latest</button><button onClick={jumpToTop}>top</button><button onClick={cancel}>cancel</button></>}</div>;
 }
 beforeEach(() => {
   vi.useFakeTimers();
@@ -27,6 +27,12 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("useJumpToLatest", () => {
+  it("cancels following when another navigation action takes over", () => {
+    render(<Harness metrics={{ scrollHeight: 2000, clientHeight: 500 }} />);
+    fireEvent.click(screen.getByRole("button", { name: "latest" }));
+    fireEvent.click(screen.getByRole("button", { name: "cancel" }));
+    expect(disconnect).toHaveBeenCalledOnce();
+  });
   it("jumps to the top and cancels any pending follow-to-bottom", () => {
     const metrics = { scrollHeight: 2000, clientHeight: 500 };
     render(<Harness metrics={metrics} />);
@@ -94,4 +100,35 @@ describe("useJumpToLatest", () => {
     act(() => { resizeCallback([], {} as ResizeObserver); vi.advanceTimersByTime(200); });
     expect(scroller.scrollTop).toBe(2500);
   });
+});
+
+it("tracks a mounted timeline end without measuring rows on scroll", () => {
+  const container = document.createElement("div");
+  const end = document.createElement("div");
+  container.appendChild(end);
+  const read = vi.spyOn(end, "getBoundingClientRect");
+  const observe = vi.fn();
+  let notify!: (intersects: boolean) => void;
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(cb: IntersectionObserverCallback, options: IntersectionObserverInit) {
+      expect(options.root).toBe(container);
+      notify = (intersects) => cb([{
+        isIntersecting: intersects,
+        boundingClientRect: new DOMRect(0, 2500, 5, 1),
+        rootBounds: new DOMRect(0, 0, 500, 1000),
+      } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+    }
+    observe = observe;
+    disconnect = disconnect;
+  });
+  const { result, unmount } = renderHook(() => useTimelineTailAway(container, end));
+  expect(observe).toHaveBeenCalledWith(end);
+  act(() => notify(false));
+  expect(result.current).toBe(true);
+  fireEvent.scroll(container);
+  expect(read).not.toHaveBeenCalled();
+  act(() => notify(true));
+  expect(result.current).toBe(false);
+  unmount();
+  expect(disconnect).toHaveBeenCalled();
 });

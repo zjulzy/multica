@@ -23,10 +23,10 @@ vi.mock("@multica/core/workspace", () => ({ workspaceListOptions: () => ({ query
 vi.mock("@multica/core/pins/queries", () => ({ pinListOptions: (ws: string, user: string) => ({ queryKey: ["pins", ws, user], queryFn: async () => [] }) }));
 vi.mock("@multica/core/paths", () => ({ WorkspaceSlugProvider: ({ children }: { children: React.ReactNode }) => children }));
 vi.mock("@multica/views/issues/hooks", () => ({ useIssueTimeline: vi.fn() }));
-vi.mock("@/hooks/use-document-title", () => ({ useDocumentTitle: () => {} }));
+vi.mock("@multica/core/permissions", () => ({ useCurrentMember: () => ({ role: null }) }));
 vi.mock("@multica/views/issues/components", async () => {
   const { PageHeader } = await import("../../../../../../packages/views/layout/page-header");
-  return { CachedIssueDetail: memo(({ issueId }: { issueId: string }) => {
+  return { CachedIssueDetail: memo(function CachedIssueDetail({ issueId }: { issueId: string }) {
     const [count, setCount] = useState(0);
     const navigation = useNavigation();
     return <><PageHeader><span>header:{issueId}</span></PageHeader><button data-path={navigation.pathname} onClick={() => setCount(count + 1)}>{issueId}:{count}</button></>;

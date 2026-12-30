@@ -3,9 +3,9 @@
 import { memo, useCallback, useEffect, useRef, type ReactNode } from "react";
 import { useCanonicalIssue } from "@multica/core/issues/canonical-id";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useWorkspacePaths } from "@multica/core/paths";
-import { useInboxSelectionStore } from "@multica/core/inbox/selection-store";
+import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useNavigation } from "../../navigation";
+import { useT } from "../../i18n";
 import { IssueDetail, IssueDetailSkeleton, IssueNotFound, IssueLoadError } from "./issue-detail";
 import { IssuePeekHost } from "./issue-peek";
 
@@ -49,8 +49,9 @@ export function useCanonicalIssueUrl(
   const navigation = useNavigation();
   // A deliverable link keeps its `/deliverables/{name}` tail: dropping it
   // would turn the address into a plain issue link while the file is open.
-  const canonicalHref = identifier
-    ? `${deliverable ? paths.issueDeliverable(identifier, deliverable) : paths.issueDetail(identifier)}${hash}`
+  const canonicalRef = identifier ? issueRouteRef({ id: routeId, identifier }) : null;
+  const canonicalHref = canonicalRef
+    ? `${deliverable ? paths.issueDeliverable(canonicalRef, deliverable) : paths.issueDetail(canonicalRef)}${hash}`
     : null;
   // `useWorkspacePaths()` and the navigation adapter are both rebuilt on
   // render, so this ref — not the dependency array — is what guarantees the
@@ -96,14 +97,12 @@ function useHighlightHash(): { hash: string; commentId?: string; appRequestId?: 
 export function IssueDetailRoute({ routeId, onDelete, onDone, suppressDetail = false, onInitialContentReady, highlightCommentId, highlightRequestToken, defaultSidebarOpen, layoutId, leadingAction, deliverable }: IssueDetailRouteProps) {
   const wsId = useWorkspaceId();
   const {
-    canonicalId, issue, isResolving, notFound, loadFailed, isRetrying, retry, hasLoaded,
+    canonicalId, issue, isResolving, notFound, loadFailed, isRetrying, retry,
   } = useCanonicalIssue(wsId, routeId);
   const highlight = useHighlightHash();
-  const landingToken = useInboxSelectionStore((s) =>
-    s.landing && s.landing.issueId === canonicalId ? s.landing.token : 0,
-  );
   const paths = useWorkspacePaths();
   const navigation = useNavigation();
+  const { t } = useT("issues");
 
   useCanonicalIssueUrl(routeId, issue?.identifier, highlight.hash, deliverable);
   // A UUID or differently-cased address is about to be rewritten, which mounts
@@ -114,7 +113,7 @@ export function IssueDetailRoute({ routeId, onDelete, onDone, suppressDetail = f
   // Once the link has opened its file and the viewer has closed (or the file
   // is missing), the address becomes the plain issue page. A replace: Back
   // should leave the issue, not re-open the file.
-  const issueRef = issue?.identifier ?? routeId;
+  const issueRef = issueRouteRef({ id: routeId, identifier: issue?.identifier });
   const latestNav = useRef({ paths, navigation });
   latestNav.current = { paths, navigation };
   const onDeliverableLinkDone = useCallback(() => {
@@ -126,29 +125,38 @@ export function IssueDetailRoute({ routeId, onDelete, onDone, suppressDetail = f
     return <IssueLoadError showBackLink={!onDelete} onRetry={retry} isRetrying={isRetrying} />;
   }
 
-  if (isResolving || (!issue && !notFound)) return <IssueDetailSkeleton />;
+  if (isResolving || (!issue && !notFound)) {
+    return (
+      <IssueDetailSkeleton />
+    );
+  }
 
   // Render not-found here rather than handing the unresolved segment down.
   // `IssueDetail` would mount a second observer on the query that just failed,
   // refetch it, and restart this component's resolve/remount cycle — an
   // unbounded request loop that never settles. See `CanonicalIssue.notFound`.
   if (notFound || !canonicalId) return <IssueNotFound showBackLink={!onDelete} />;
-  if (suppressDetail) return null;
+  // The desktop pin cache hosts plain issue routes only. A deliverable
+  // link needs its own viewer and completion callback on the active route.
+  if (suppressDetail && !deliverable) return null;
 
-  // The page hosts a side peek so Shift+Click on an issue mention in the
-  // description or comments opens it floating over the page. Keyed so moving
-  // to another issue closes the peek.
+  // The page hosts a docked side preview so Shift+Click on an issue mention in
+  // the description or comments opens it beside the page. Keyed so moving to
+  // another issue closes the preview.
   return (
-    <IssuePeekHost key={canonicalId}>
+    <IssuePeekHost
+      key={canonicalId}
+      scopeLabel={t(($) => $.peek.issue_scope)}
+      highlightStepMention
+    >
       <IssueDetail
         issueId={canonicalId}
-        skipInitialRefetch={hasLoaded}
         onDelete={onDelete}
         onDone={onDone}
         onInitialContentReady={onInitialContentReady}
         highlightCommentId={highlightCommentId ?? (landsHere ? highlight.commentId : undefined)}
         highlightAppRequestId={landsHere ? highlight.appRequestId : undefined}
-        highlightRequestToken={highlightRequestToken ?? landingToken}
+        highlightRequestToken={highlightRequestToken}
         defaultSidebarOpen={defaultSidebarOpen}
         layoutId={layoutId}
         leadingAction={leadingAction}
@@ -162,5 +170,5 @@ export function IssueDetailRoute({ routeId, onDelete, onDone, suppressDetail = f
 /** Cached bodies do not own URL normalization; the active route keeps that responsibility. */
 export const CachedIssueDetail = memo(function CachedIssueDetail({ issueId }: { issueId: string }) {
   const highlight = useHighlightHash();
-  return <IssuePeekHost><IssueDetail issueId={issueId} highlightCommentId={highlight.commentId} /></IssuePeekHost>;
+  return <IssuePeekHost><IssueDetail issueId={issueId} highlightCommentId={highlight.commentId} highlightAppRequestId={highlight.appRequestId} /></IssuePeekHost>;
 });

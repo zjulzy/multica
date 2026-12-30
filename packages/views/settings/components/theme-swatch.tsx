@@ -10,11 +10,11 @@ import {
   useInstalledThemesStore,
   type Theme,
 } from "@multica/core/appearance";
+import { resolvedColorMode } from "@multica/ui/lib/color-mode";
 import { useTheme } from "@multica/ui/components/common/theme-provider";
 import { useT } from "../../i18n";
 
 export type PreviewMode = "light" | "dark";
-const DESKTOP_DARK_THEMES = new Set(["graphite-copper", "deep-ocean", "starlit-dream"]);
 export function isDesktopCustomTheme(theme: string | undefined): boolean {
   return !!theme && !["system", "light", "dark"].includes(theme);
 }
@@ -22,18 +22,14 @@ export function isDesktopCustomTheme(theme: string | undefined): boolean {
 /** The mode the app is drawn in right now. */
 export function useAppliedMode(): PreviewMode {
   const { resolvedTheme } = useTheme();
-  return resolvedTheme === "dark" || (resolvedTheme && DESKTOP_DARK_THEMES.has(resolvedTheme)) ? "dark" : "light";
+  return resolvedColorMode(resolvedTheme);
 }
 
-/** A theme's name; the built-in ones that have a translated name use it. */
+/** A theme's name; Default uses its translated label. */
 export function useThemeLabel() {
   const { t } = useT("settings");
   return (theme: Theme) =>
-    theme.id === "default"
-      ? t(($) => $.appearance.theme.default)
-      : theme.id === "pop"
-        ? t(($) => $.appearance.theme.pop)
-        : theme.name;
+    theme.id === "default" ? t(($) => $.appearance.theme.default) : theme.name;
 }
 
 /**
@@ -76,9 +72,9 @@ const THEME_SWATCH_BASE: Record<PreviewMode, SwatchTokens> = {
     foreground: "oklch(0.141 0.005 286)",
     "muted-foreground": "oklch(0.505 0.016 286)",
     brand: "oklch(0.561 0.194 256.4)",
-    warning: "oklch(0.75 0.16 85)",
-    success: "oklch(0.55 0.16 145)",
-    info: "oklch(0.55 0.18 250)",
+    warning: "oklch(0.495 0.145 72)",
+    success: "oklch(0.485 0.15 145)",
+    info: "oklch(0.485 0.18 250)",
   },
   dark: {
     "app-shell": "oklch(0.155 0.005 286)",
@@ -89,9 +85,9 @@ const THEME_SWATCH_BASE: Record<PreviewMode, SwatchTokens> = {
     foreground: "oklch(0.985 0 0)",
     "muted-foreground": "oklch(0.705 0.015 286)",
     brand: "oklch(0.65 0.16 255)",
-    warning: "oklch(0.7 0.16 85)",
-    success: "oklch(0.65 0.15 145)",
-    info: "oklch(0.65 0.18 250)",
+    warning: "oklch(0.79 0.145 78)",
+    success: "oklch(0.72 0.15 145)",
+    info: "oklch(0.74 0.16 250)",
   },
 };
 

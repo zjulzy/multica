@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import { Hourglass } from "lucide-react";
+import { Hourglass } from "@multica/ui/icons";
 import { useQuery } from "@tanstack/react-query";
 import { agentTaskSnapshotOptions } from "@multica/core/agents/queries";
 import { deriveWorkloadDetail } from "@multica/core/agents/derive-presence";
@@ -58,7 +58,7 @@ export function AgentStatusHub({ onOpenUnread, onOpenAgent, compact = false, pre
   return (
     <section aria-label={t(($) => $.status_hub.title)} className={compact ? "w-16 shrink-0 border-t border-sidebar-border px-1 pt-2 pb-1" : "max-h-[35vh] shrink-0 overflow-y-auto border-t border-sidebar-border px-2 pt-2 pb-1"}>
       <style>{`@keyframes agent-hub-unread-ripple { 0% { opacity: .7; transform: scale(1); } 75%, 100% { opacity: 0; transform: scale(1.4); } }`}</style>
-      <p className={compact ? "text-center text-[10px] text-muted-foreground" : "px-1 text-caption text-muted-foreground"}>{compact ? null : t(($) => $.status_hub.title)}{active.some((item) => item.demo) && <span className="ml-1 text-caption text-muted-foreground">示例</span>}</p>
+      <p className={compact ? "text-center text-[10px] text-muted-foreground" : "px-1 text-caption text-muted-foreground"}>{compact ? null : t(($) => $.status_hub.title)}{active.some((item) => item.demo) && <span className="ml-1 text-caption text-muted-foreground">{t(($) => $.status_hub.sample)}</span>}</p>
       <div className={compact ? "flex flex-wrap justify-center gap-1.5 p-1" : "mt-2 flex flex-wrap gap-1.5 p-1"}>
         {active.map(({ agent, runningCount, queuedCount, unread, demo }) => {
           const counts = t(($) => $.status_hub.counts, { running: runningCount, queued: queuedCount });
@@ -72,7 +72,9 @@ export function AgentStatusHub({ onOpenUnread, onOpenAgent, compact = false, pre
                 if (demo) { event.preventDefault(); return; }
                 if (unread && onOpenUnread) { event.preventDefault(); onOpenUnread(workspaceId, unread.key); }
                 else if (!unread && onOpenAgent) { event.preventDefault(); onOpenAgent(workspaceId, agent.id); }
-              }} aria-label={`${agent.name}: ${counts}${unreadLabel ? ` · ${unreadLabel}` : ""} · ${destination}`} className="relative inline-flex size-8 shrink-0 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2" />}>
+              }} aria-label={`${agent.name}: ${counts}${unreadLabel ? ` · ${unreadLabel}` : ""} · ${destination}`}
+                // eslint-disable-next-line no-restricted-syntax -- Circular agent avatar.
+                className="relative inline-flex size-8 shrink-0 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2" />}>
                 <span aria-hidden data-agent-workload={runningCount > 0 ? "running" : queuedCount > 0 ? "queued" : "idle"} className={runningCount > 0
                   ? "pointer-events-none absolute inset-0.5 rounded-full border-2 border-brand/30 border-t-brand border-r-brand motion-safe:animate-spin"
                   : queuedCount > 0
@@ -80,7 +82,7 @@ export function AgentStatusHub({ onOpenUnread, onOpenAgent, compact = false, pre
                     : "pointer-events-none absolute inset-0.5 rounded-full border-2 border-brand/70 motion-safe:animate-pulse motion-safe:[animation-duration:2.4s]"}>
                 </span>
                 <ActorAvatar name={agent.name} initials={agent.name.slice(0, 2)} avatarUrl={resolvePublicFileUrl(agent.avatar_url)} isAgent size="md" />
-                {runningCount === 0 && queuedCount > 0 && <span aria-hidden className="absolute -top-0.5 -right-0.5 flex size-3.5 items-center justify-center rounded-full bg-warning text-background ring-1 ring-background"><Hourglass className="size-2.5" /></span>}
+                {runningCount === 0 && queuedCount > 0 && <span aria-hidden className="absolute -top-0.5 -right-0.5 flex size-3.5 items-center justify-center rounded-full bg-warning text-background ring-1 ring-background"><Hourglass data-agent-queued="" className="size-2.5" /></span>}
                 {unread && <span aria-hidden data-agent-unread className="pointer-events-none absolute -inset-0.5 rounded-full border border-brand/60 motion-safe:[animation:agent-hub-unread-ripple_2.4s_cubic-bezier(0.2,0.55,0.4,1)_infinite]" />}
                 {unread && (runningCount > 0 || queuedCount > 0) && <span aria-hidden className="absolute bottom-0 right-0 size-2.5 rounded-full bg-brand ring-1 ring-background" />}
               </TooltipTrigger>
@@ -88,7 +90,7 @@ export function AgentStatusHub({ onOpenUnread, onOpenAgent, compact = false, pre
                 <span className="font-semibold">{agent.name}</span>
                 <span>{counts}</span>
                 {unreadLabel && <span>{unreadLabel}</span>}
-                {demo && <span>示例数据</span>}
+                {demo && <span>{t(($) => $.status_hub.sample_data)}</span>}
                 <span>{destination}</span>
               </TooltipContent>
             </Tooltip>

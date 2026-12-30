@@ -3,7 +3,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import { isBuiltInIssueStatus } from "@multica/core/issue-statuses";
 import type { BuiltInIssueStatus } from "@multica/core/types";
-import { useCurrentWorkspace, paths } from "@multica/core/paths";
+import { issueRouteRef, useCurrentWorkspace, paths } from "@multica/core/paths";
 import { workspaceListOptions } from "@multica/core/workspace";
 import { ListColumn, PageHeader, SharedPinnedSection, useListColumnCollapsed } from "@multica/views/layout";
 import { AppLink } from "@multica/views/navigation";
@@ -48,7 +48,7 @@ export function LiworkMonitorPage() {
     queryKey: ["liwork-monitor-issue", sourceWorkspace?.id, selected?.issueId],
     enabled: !!sourceWorkspace && !!selected,
     queryFn: async ({ signal }) => {
-      const issue = await api.getIssue(selected!.issueId, { signal, workspaceSlug: sourceWorkspace!.slug });
+      const issue = await api.getIssue(selected!.issueId, { signal, workspace: sourceWorkspace!.slug });
       if (issue.workspace_id !== LIWORK_BRIDGE_WORKSPACE_ID) throw new Error("Unexpected issue workspace");
       return issue;
     },
@@ -103,7 +103,7 @@ export function LiworkMonitorPage() {
           </div>
 
           <div className="mt-5 flex flex-wrap gap-2">
-            {sourceWorkspace && <AppLink href={paths.workspace(sourceWorkspace.slug).issueDetail(selected.issueId)} className="inline-flex rounded-md bg-primary px-3 py-2 text-body text-primary-foreground hover:opacity-90">{t(($) => $.desktop.appearance.liwork_open_issue)}</AppLink>}
+            {sourceWorkspace && <AppLink href={paths.workspace(sourceWorkspace.slug).issueDetail(issueRouteRef({ id: selected.issueId, identifier: task?.identifier || selected.identifier }))} className="inline-flex rounded-md bg-primary px-3 py-2 text-body text-primary-foreground hover:opacity-90">{t(($) => $.desktop.appearance.liwork_open_issue)}</AppLink>}
             {selected.state === "connected" && <button type="button" disabled={switchSession.isPending} onClick={() => switchSession.mutate(selected.sessionId)} className="rounded-md border px-3 py-2 text-body hover:bg-surface-hover disabled:opacity-50">{t(($) => $.desktop.appearance.liwork_open_session)}</button>}
           </div>
           {switchSession.isError && <p role="alert" className="mt-2 text-caption text-destructive">{t(($) => $.desktop.appearance.liwork_open_failed)}</p>}

@@ -47,6 +47,7 @@ import {
   CODE_FONTS,
   CONTENT_LEADINGS,
   CONTENT_SIZES,
+  CONTENT_WIDTHS,
   DEFAULT_APPEARANCE,
   DEFAULT_FONT_SIZE,
   DENSITIES,
@@ -87,6 +88,7 @@ import {
 } from "@multica/core/appearance";
 import { storeThemeState, storeThemesOptions } from "@multica/core/appearance/theme-store";
 import { useConfigStore } from "@multica/core/config";
+import { isImeComposing } from "@multica/core/utils";
 import { useLocale, useT } from "../../i18n";
 import { SegmentedToggle } from "../../common/segmented-toggle";
 import { docsLocalePrefix } from "../../common/docs-locale";
@@ -134,6 +136,8 @@ function useThemeSetsFont(variable: "font-ui" | "font-mono"): boolean {
 
 /** Select value that asks for the device's fonts instead of choosing one. */
 const LOAD_LOCAL_FONTS = "__load_local_fonts";
+/** Select value that opens the theme store dialog from the theme picker. */
+const BROWSE_THEME_STORE = "__browse_theme_store";
 
 /**
  * Appearance: colour (mode and theme), the active theme's options,
@@ -148,6 +152,7 @@ export function AppearanceTab() {
     <SettingsTab
       title={t(($) => $.page.tabs.appearance)}
       scope="device"
+      showScopeBadge
       actions={
         <Button
           variant="ghost"
@@ -180,6 +185,8 @@ function ColorSection() {
   const installed = useInstalledThemesStore((s) => s.themes);
   const folders = useInstalledThemesStore((s) => s.folders);
   const folderProblems = useThemeFolderStatus((s) => s.problems);
+  const storeEnabled = useConfigStore((s) => s.themeStoreEnabled);
+  const [storeOpen, setStoreOpen] = useState(false);
   const safeMode = useThemeSafeMode();
   const themeLabelFor = useThemeLabel();
   const modeValue: ModeChoice = mode === "light" || mode === "dark" ? mode : isDesktopCustomTheme(mode) ? appliedMode : "system";
@@ -187,6 +194,7 @@ function ColorSection() {
   const themeLabel = t(($) => $.appearance.theme.title);
   const imported = installed.filter((manifest) => !(manifest.id in folders));
   const fromFolder = installed.filter((manifest) => manifest.id in folders);
+  const hasExtraThemes = imported.length > 0 || fromFolder.length > 0;
   const { themes, selected } = useColorThemes();
   const desktopThemes = [
     ["graphite-copper", t(($) => $.preferences.theme.graphite_copper)],
@@ -206,13 +214,13 @@ function ColorSection() {
     label: themeLabelFor(manifest),
   })), ...desktopThemes.map(([value, label]) => ({ value: value!, label: label! }))];
 
-  const option = (manifest: Theme, author?: string) => (
+  const option = (manifest: Theme, folder?: string) => (
     <SelectItem key={manifest.id} value={manifest.id}>
-      <span className="flex min-w-0 flex-1 items-center gap-2.5">
+      <span className="flex min-w-0 flex-1 items-center gap-2">
         <ThemeSwatch theme={manifest} mode={appliedMode} />
         <span className="truncate">{themeLabelFor(manifest)}</span>
-        {author ? (
-          <span className="ml-auto shrink-0 pl-3 text-caption text-muted-foreground">{author}</span>
+        {folder ? (
+          <span className="ml-auto shrink-0 pl-3 text-caption text-muted-foreground">{folder}</span>
         ) : null}
       </span>
     </SelectItem>
@@ -241,6 +249,10 @@ function ColorSection() {
               items={items}
               value={selectedDesktopTheme ? mode : selected.id}
               onValueChange={(next) => {
+                if (next === BROWSE_THEME_STORE) {
+                  setStoreOpen(true);
+                  return;
+                }
                 if (!next) return;
                 if (desktopThemes.some(([id]) => id === next)) { set({ theme: "default" }); setMode(next); return; }
                 if (isDesktopCustomTheme(mode)) setMode(appliedMode);
@@ -256,17 +268,21 @@ function ColorSection() {
                 </SelectValue>
               </SelectTrigger>
               <SelectContent align="end" className="min-w-64">
-                <SelectGroup>
-                  <SelectLabel>{t(($) => $.appearance.theme.built_in)}</SelectLabel>
-                  {BUILT_IN_THEMES.map((manifest) => option(manifest))}
+                {hasExtraThemes || desktopThemes.length > 0 ? (
+                  <SelectGroup>
+                    <SelectLabel>{t(($) => $.appearance.theme.built_in)}</SelectLabel>
+                    {BUILT_IN_THEMES.map((manifest) => option(manifest))}
                   {desktopThemes.map(([id, label]) => <SelectItem key={id} value={id!}>{label}</SelectItem>)}
-                </SelectGroup>
+                  </SelectGroup>
+                ) : (
+                  BUILT_IN_THEMES.map((manifest) => option(manifest))
+                )}
                 {imported.length > 0 ? (
                   <>
                     <SelectSeparator />
                     <SelectGroup>
                       <SelectLabel>{t(($) => $.appearance.theme.installed)}</SelectLabel>
-                      {imported.map((manifest) => option(manifest, manifest.author))}
+                      {imported.map((manifest) => option(manifest))}
                     </SelectGroup>
                   </>
                 ) : null}
@@ -279,9 +295,17 @@ function ColorSection() {
                     </SelectGroup>
                   </>
                 ) : null}
+                {storeEnabled ? (
+                  <>
+                    <SelectSeparator />
+                    <SelectItem value={BROWSE_THEME_STORE}>
+                      <span className="text-muted-foreground">{t(($) => $.appearance.store.browse)}</span>
+                    </SelectItem>
+                  </>
+                ) : null}
               </SelectContent>
             </Select>
-            <ThemesButton />
+            <ThemesButton open={storeOpen} onOpenChange={setStoreOpen} />
           </div>
         </SettingsRow>
         <StoreThemesRow />
@@ -648,7 +672,7 @@ function ThemeOptionRow({
       return (
         <SettingsRow label={label} description={description}>
           {swatches ? (
-            <div role="radiogroup" aria-label={label} className="flex items-center gap-2.5">
+            <div role="radiogroup" aria-label={label} className="flex items-center gap-2">
               {option.choices.map((choice) => (
                 <ColorSwatch
                   key={choice.value}
@@ -773,6 +797,7 @@ function ThemeOptionRow({
             key={String(value)}
             spellCheck={false}
             onKeyDown={(event) => {
+              if (isImeComposing(event)) return;
               if (event.key === "Enter") event.currentTarget.blur();
             }}
             onBlur={(event) => {
@@ -943,9 +968,6 @@ function ContentTextSection() {
       anchor="content-text"
     >
       <SettingsCard>
-        <div className="rich-text-editor bg-page-canvas px-4 py-3.5 text-body" data-appearance-content-sample="">
-          <p>{t(($) => $.appearance.content_text.sample)}</p>
-        </div>
         <SettingsRow label={t(($) => $.appearance.latin_font.title)} anchor="content-latin-font" size="select">
           <LatinFontSelect value={contentFont} follow onChange={(next) => set({ contentFont: next as UiFont })} />
         </SettingsRow>
@@ -1182,18 +1204,34 @@ function CjkFontSelect({
 
 function LayoutSection() {
   const { t } = useT("settings");
-  const { density, reduceMotion, highContrast, set } = useAppearanceStore(
+  const { contentWidth, density, reduceMotion, highContrast, set } = useAppearanceStore(
     useShallow((s) => ({
+      contentWidth: s.contentWidth,
       density: s.density,
       reduceMotion: s.reduceMotion,
       highContrast: s.highContrast,
       set: s.set,
     })),
   );
+  const widthLabel = t(($) => $.appearance.content_width.title);
   const densityLabel = t(($) => $.appearance.density.title);
   return (
     <SettingsSection title={t(($) => $.appearance.layout.title)} anchor="layout">
       <SettingsCard>
+        <SettingsRow
+          label={widthLabel}
+          description={t(($) => $.appearance.content_width.description)}
+          anchor="content-width"
+        >
+          <div role="group" aria-label={widthLabel}>
+            <SegmentedToggle
+              value={contentWidth}
+              onChange={(next) => set({ contentWidth: next })}
+              buttonClassName="px-3 py-1 text-label"
+              options={CONTENT_WIDTHS.map((id) => [id, t(($) => $.appearance.content_width[id])] as const)}
+            />
+          </div>
+        </SettingsRow>
         <SettingsRow
           label={densityLabel}
           description={t(($) => $.appearance.density.description)}

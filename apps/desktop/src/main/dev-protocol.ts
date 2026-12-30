@@ -7,3 +7,7 @@ export function devAppSuffix(envSuffix: string | undefined, argv: string[]): str
 export function devProtocolArguments(appPath: string, suffix: string | undefined): string[] {
   return suffix ? [appPath, `${SUFFIX_ARGUMENT}${suffix}`] : [appPath];
 }
+
+export function shouldRegisterProtocol(packaged: boolean, readOnlyPreview: string | undefined): boolean {
+  return packaged || readOnlyPreview !== "1";
+}

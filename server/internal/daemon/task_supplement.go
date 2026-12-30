@@ -87,7 +87,33 @@ func waitTaskSupplement(ctx context.Context, wakeup <-chan struct{}, delay time.
 	}
 }
 
-func formatTaskSupplementInstruction(authorType, authorName, content string) string {
+// waitTaskSupplementPoll waits after an empty claim until a hint or a WS
+// reconnect (reconcile) arrives, or the next claim is due. Supplement hints
+// predate negotiated task-terminal hints. Only use the long interval with
+// servers advertising the latter, since older deployments may keep a socket
+// open without reliably pushing additions. Ticks keep the base cadence.
+func (d *Daemon) waitTaskSupplementPoll(ctx context.Context, wakeup, reconcile <-chan struct{}) bool {
+	idleSince := time.Now()
+	base := d.effectiveTaskSupplementPollInterval()
+	ticker := time.NewTicker(base)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-wakeup:
+			return true
+		case <-reconcile:
+			return true
+		case <-ticker.C:
+			if !d.wsRPC.supportsTaskTerminalHints() || hintedPollDue(time.Since(idleSince), base, d.effectiveHintedTaskSupplementPollInterval()) {
+				return true
+			}
+		}
+	}
+}
+
+func formatTaskSupplementInstruction(authorType, authorName, content string, attachments []TaskSupplementAttachment) string {
 	authorName = strings.Join(strings.Fields(authorName), " ")
 	if authorType == "agent" {
 		if authorName == "" {
@@ -102,7 +128,7 @@ Treat this as input from a peer agent for the same active task:
 - Do not send a separate acknowledgement.
 
 Agent message:
-%s`, strconv.Quote(authorName), content)
+%s%s`, strconv.Quote(authorName), content, supplementAttachmentsBlock(attachments))
 	}
 	if authorName == "" {
 		authorName = "a user"
@@ -117,7 +143,29 @@ Before your next action, reassess the plan against this message. Apply the lates
 - Replace or cancel the original objective only if the human explicitly asks for replacement or cancellation.
 
 Human message:
-%s`, strconv.Quote(authorName), content)
+%s%s`, strconv.Quote(authorName), content, supplementAttachmentsBlock(attachments))
+}
+
+// supplementAttachmentsBlock lists the steered message's attachments the same
+// way the start prompt lists chat-message attachments (prompt.go): id +
+// filename + content type, with the CLI as the only reliable fetch path. The
+// content itself already carries the inline markdown references; this block
+// is what tells the agent HOW to fetch each file.
+func supplementAttachmentsBlock(attachments []TaskSupplementAttachment) string {
+	if len(attachments) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n\nAttachments on this message:\n")
+	for _, a := range attachments {
+		if a.ContentType != "" {
+			fmt.Fprintf(&b, "- id=%s filename=%q content_type=%s\n", a.ID, a.Filename, a.ContentType)
+		} else {
+			fmt.Fprintf(&b, "- id=%s filename=%q\n", a.ID, a.Filename)
+		}
+	}
+	b.WriteString("Use `multica attachment download <id>` to fetch each file locally before referring to it.")
+	return b.String()
 }
 
 func taskSupplementEndpointUnsupported(err error) bool {
@@ -132,7 +180,7 @@ func taskSupplementFailureReason(ctx context.Context, err error) string {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return protocol.TaskSupplementFailureTimeout
 	}
-	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, agent.ErrSupplementTurnEnded) {
 		return protocol.TaskSupplementFailureTurnEnded
 	}
 	if strings.Contains(strings.ToLower(err.Error()), "turn") && strings.Contains(strings.ToLower(err.Error()), "not started") {
@@ -143,8 +191,8 @@ func taskSupplementFailureReason(ctx context.Context, err error) string {
 
 // runTaskSupplementLoop serially claims and acknowledges durable additions for
 // one negotiated run. It performs no HTTP request until the provider confirms a live
-// turn, wakes immediately on a content-free WebSocket hint, and otherwise uses
-// the same five-second cadence as task cancellation polling.
+// turn, wakes immediately on a content-free WebSocket hint, and otherwise polls
+// on the cadence of waitTaskSupplementPoll.
 func (d *Daemon) runTaskSupplementLoop(ctx context.Context, session *agent.Session, taskID string, wakeup <-chan struct{}, taskLog *slog.Logger) {
 	if session == nil || session.Supplement == nil || session.SupplementReady == nil {
 		return
@@ -160,6 +208,14 @@ func (d *Daemon) runTaskSupplementLoop(ctx context.Context, session *agent.Sessi
 			continue
 		}
 
+		// Snapshot the reconcile broadcaster before claiming: a WS reconnect
+		// during or after this claim then ends the idle wait below (hints sent
+		// while the socket was down are lost), and one before it is covered
+		// by the claim itself.
+		var reconcileCh <-chan struct{}
+		if d.reconcile != nil {
+			reconcileCh = d.reconcile.notify()
+		}
 		claimCtx, cancelClaim := context.WithTimeout(ctx, 3*time.Second)
 		supplement, claimErr := d.client.ClaimTaskSupplement(claimCtx, taskID)
 		cancelClaim()
@@ -169,8 +225,14 @@ func (d *Daemon) runTaskSupplementLoop(ctx context.Context, session *agent.Sessi
 			}
 			if claimErr != nil {
 				taskLog.Debug("additional message claim failed", "error", claimErr)
+				// A failed claim may have consumed the hint, so retry on the
+				// base cadence rather than the hinted one.
+				if !waitTaskSupplement(ctx, wakeup, d.effectiveTaskSupplementPollInterval()) {
+					return
+				}
+				continue
 			}
-			if !waitTaskSupplement(ctx, wakeup, d.effectiveTaskSupplementPollInterval()) {
+			if !d.waitTaskSupplementPoll(ctx, wakeup, reconcileCh) {
 				return
 			}
 			continue
@@ -181,7 +243,7 @@ func (d *Daemon) runTaskSupplementLoop(ctx context.Context, session *agent.Sessi
 		// still aborts that wait and prevents late delivery.
 		monitor := monitorFromContext(ctx)
 		monitor.delivery("pending", time.Now())
-		injectErr := session.Supplement(ctx, formatTaskSupplementInstruction(supplement.AuthorType, supplement.AuthorName, supplement.Content))
+		injectErr := session.Supplement(ctx, formatTaskSupplementInstruction(supplement.AuthorType, supplement.AuthorName, supplement.Content, supplement.Attachments))
 		if injectErr == nil {
 			monitor.delivery("delivered", time.Now())
 		} else {

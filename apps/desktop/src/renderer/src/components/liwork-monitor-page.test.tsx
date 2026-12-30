@@ -10,6 +10,7 @@ import { LiworkMonitorPage } from "./liwork-monitor-page";
 const state = vi.hoisted(() => ({ workspace: "", snapshot: vi.fn(), switchSession: vi.fn(), getIssue: vi.fn(), getProject: vi.fn() }));
 vi.mock("@multica/core/api", () => ({ api: { getIssue: state.getIssue, getProject: state.getProject } }));
 vi.mock("@multica/core/paths", () => ({
+  issueRouteRef: ({ id, identifier }: { id: string; identifier: string }) => identifier || id,
   useCurrentWorkspace: () => ({ id: state.workspace, slug: "zgameclient" }),
   paths: { workspace: (slug: string) => ({ issueDetail: (id: string) => `/${slug}/issues/${id}` }) },
 }));
@@ -47,9 +48,9 @@ describe("LiWork monitor page", () => {
   it("shows verified metrics and allows selecting an unconfirmed issue", async () => {
     mount();
     expect((await screen.findAllByText(/100 MB/)).length).toBeGreaterThan(0);
-    expect(screen.getByRole("link", { name: "Open issue" })).toHaveAttribute("href", "/zgameclient/issues/i1");
+    expect(screen.getByRole("link", { name: "Open issue" })).toHaveAttribute("href", "/zgameclient/issues/ZC-1");
     fireEvent.click(screen.getByRole("button", { name: /ZC-2/ }));
-    expect(screen.getByRole("link", { name: "Open issue" })).toHaveAttribute("href", "/zgameclient/issues/i2");
+    expect(screen.getByRole("link", { name: "Open issue" })).toHaveAttribute("href", "/zgameclient/issues/ZC-2");
     expect(screen.getByText(/Terminal not found/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open LiWork session" })).not.toBeInTheDocument();
   });
@@ -58,7 +59,7 @@ describe("LiWork monitor page", () => {
     mount();
     expect(await screen.findByText("Current issue title")).toBeInTheDocument();
     expect(await screen.findByText("Main project")).toBeInTheDocument();
-    expect(state.getIssue).toHaveBeenCalledWith("i1", expect.objectContaining({ workspaceSlug: "zgameclient" }));
+    expect(state.getIssue).toHaveBeenCalledWith("i1", expect.objectContaining({ workspace: "zgameclient" }));
     expect(state.getProject).toHaveBeenCalledWith("p1", "zgameclient");
     expect(screen.getByText("claude")).toBeInTheDocument();
     expect(screen.getByText("200 MB")).toBeInTheDocument();
@@ -83,7 +84,7 @@ describe("LiWork monitor page", () => {
   it("links to the source workspace when it is available from another workspace", async () => {
     state.workspace = "another-workspace";
     mount(true);
-    expect(await screen.findByRole("link", { name: "Open issue" })).toHaveAttribute("href", "/zgameclient/issues/i1");
+    expect(await screen.findByRole("link", { name: "Open issue" })).toHaveAttribute("href", "/zgameclient/issues/ZC-1");
   });
 
   it("shows a readable error instead of inventing data", async () => {

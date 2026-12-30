@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { SlidersHorizontal } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
+import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { Button } from "@multica/ui/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/ui/popover";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@multica/ui/components/ui/select";
@@ -27,6 +28,7 @@ import {
 } from "@multica/core/issues/stores/sidebar-tree-store";
 import { notificationPreferenceOptions } from "@multica/core/notification-preferences/queries";
 import { useUpdateNotificationPreferences } from "@multica/core/notification-preferences/mutations";
+import { notificationPreferenceValue } from "@multica/core/notification-preferences/patch";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { PROJECT_STATUS_CONFIG, PROJECT_STATUS_ORDER } from "@multica/core/projects/config";
 import type { NotificationGroupKey, NotificationPreferences, ProjectStatus } from "@multica/core/types";
@@ -43,6 +45,14 @@ import { TREE_ROW_BUTTON_CLASS } from "./sidebar-tree";
 /** A section's settings button shows while the pointer or focus is in the section. */
 export const SECTION_SETTINGS_REVEAL_CLASS =
   "opacity-0 group-hover/section:opacity-100 group-focus-within/section:opacity-100 [@media(pointer:coarse)]:opacity-100";
+
+/** Trailing icon button in a V1 sidebar section header (customize / quick add). */
+export const V1_SECTION_ACTION_BUTTON_CLASS =
+  "inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-faint-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-sidebar-accent data-popup-open:text-foreground";
+
+/** Reveals V1 sidebar section header actions on section hover, keyboard focus, open popover, or touch. */
+export const V1_SECTION_ACTIONS_REVEAL_CLASS =
+  "flex items-center gap-0.5 opacity-0 transition-opacity duration-150 ease-ui-out motion-reduce:transition-none group-hover/section:opacity-100 group-has-[:focus-visible]/section:opacity-100 has-[[data-popup-open]]:opacity-100 [@media(pointer:coarse)]:opacity-100";
 
 const ISSUE_SORTS: {
   value: SidebarIssueSort;
@@ -323,11 +333,13 @@ export function ProjectsSectionSettings({ wsId, className }: { wsId: string; cla
 function SectionSettingsPopover({
   label,
   className,
+  variant = "panel",
   onReset,
   children,
 }: {
   label: string;
   className?: string;
+  variant?: "panel" | "v1";
   /** Offered while the section's settings differ from the defaults. */
   onReset?: () => void;
   children: React.ReactNode;
@@ -335,21 +347,32 @@ function SectionSettingsPopover({
   const { t } = useT("layout");
   return (
     <Popover>
-      <PopoverTrigger
-        render={
-          <button
-            type="button"
+      {variant === "v1" ? (
+        <TooltipHint label={label} side="top">
+          <PopoverTrigger
             aria-label={label}
-            className={cn(
-              TREE_ROW_BUTTON_CLASS,
-              "text-muted-foreground data-popup-open:bg-surface-selected data-popup-open:text-foreground data-popup-open:opacity-100",
-              className,
-            )}
-          />
-        }
-      >
-        <SlidersHorizontal className="size-3.5" />
-      </PopoverTrigger>
+            className={cn(V1_SECTION_ACTION_BUTTON_CLASS, className)}
+          >
+            <SlidersHorizontal className="size-3" aria-hidden="true" />
+          </PopoverTrigger>
+        </TooltipHint>
+      ) : (
+        <PopoverTrigger
+          render={
+            <button
+              type="button"
+              aria-label={label}
+              className={cn(
+                TREE_ROW_BUTTON_CLASS,
+                "text-muted-foreground data-popup-open:bg-surface-selected data-popup-open:text-foreground data-popup-open:opacity-100",
+                className,
+              )}
+            />
+          }
+        >
+          <SlidersHorizontal className="size-3.5" />
+        </PopoverTrigger>
+      )}
       <PopoverContent
         side="right"
         align="start"
@@ -401,8 +424,6 @@ function InboxNotificationTypes() {
   const preferences = data?.preferences ?? {};
   const toggleGroup = (key: NotificationGroupKey, enabled: boolean) => {
     const next: NotificationPreferences = { ...preferences, [key]: enabled ? "all" : "muted" };
-    // "all" is the default; the stored object keeps only muted kinds.
-    if (enabled) delete next[key];
     updatePreferences.mutate(next, {
       onError: (err) =>
         toast.error(err instanceof Error && err.message ? err.message : ts(($) => $.notifications.toast_failed)),
@@ -419,7 +440,7 @@ function InboxNotificationTypes() {
         <SwitchField
           key={key}
           label={ts(($) => $.notifications.groups[key].label)}
-          checked={preferences[key] !== "muted"}
+          checked={notificationPreferenceValue(preferences, key) !== "muted"}
           onChange={(enabled) => toggleGroup(key, enabled)}
         />
       ))}
@@ -469,7 +490,13 @@ export function InboxSectionSettings({ className }: { className?: string }) {
   );
 }
 
-export function PinnedSectionSettings({ className }: { className?: string }) {
+export function PinnedSectionSettings({
+  className,
+  variant = "panel",
+}: {
+  className?: string;
+  variant?: "panel" | "v1";
+}) {
   const { t } = useT("layout");
   const limit = useSidebarTreeStore((s) => s.pinnedLimit);
   const setLimit = useSidebarTreeStore((s) => s.setPinnedLimit);
@@ -477,6 +504,7 @@ export function PinnedSectionSettings({ className }: { className?: string }) {
     <SectionSettingsPopover
       label={t(($) => $.panels.work.pinned_settings)}
       className={className}
+      variant={variant}
       onReset={limit === 5 ? undefined : () => setLimit(5)}
     >
       <section className="space-y-3">

@@ -53,7 +53,7 @@ describe("IssueDetailRoute comment deep links", () => {
     window.history.replaceState(null, "", "/");
   });
 
-  function route(hash: string, routeId = "TRS-134") {
+  function route(hash: string, routeId = "TRS-134", pinnedDeliverable?: string) {
     return (
       <QueryClientProvider client={qc}>
         <NavigationProvider
@@ -67,7 +67,7 @@ describe("IssueDetailRoute comment deep links", () => {
             getShareableUrl: (p: string) => `https://app.multica.com${p}`,
           }}
         >
-          <IssueDetailRoute routeId={routeId} />
+          <IssueDetailRoute routeId={routeId} suppressDetail={!!pinnedDeliverable} deliverable={pinnedDeliverable} />
         </NavigationProvider>
       </QueryClientProvider>
     );
@@ -79,6 +79,13 @@ describe("IssueDetailRoute comment deep links", () => {
       highlightCommentId: commentId,
     });
   }
+
+  it("opens a deliverable even when the plain issue page is cached", async () => {
+    render(route("", "TRS-134", "report.html"));
+    await waitFor(() => expect(vi.mocked(IssueDetail).mock.lastCall?.[0]).toMatchObject({
+      issueId, openDeliverable: "report.html",
+    }));
+  });
 
   it("highlights the adapter comment instead of the browser fragment", async () => {
     render(route("#comment-adapter-comment"));

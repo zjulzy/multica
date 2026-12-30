@@ -4,7 +4,7 @@ import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { countUnreadChatMessages } from "@multica/core/chat/unread";
 import { useAppForeground } from "@multica/views/chat";
 import { useT } from "@multica/views/i18n";
-import { MessageSquare } from "lucide-react";
+import { MessageSquare } from "@multica/ui/icons";
 import { DockUnreadBadge } from "@multica/ui/components/common/dock-unread-badge";
 import { dockTabClassName } from "@multica/ui/components/common/dock-tab-styles";
 

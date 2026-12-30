@@ -1,5 +1,7 @@
-import { Fragment, memo, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { ChevronDown, ChevronUp, Columns2, Rows2, Search, X } from "lucide-react";
+import { useP4Copy } from "./p4-copy";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { isImeComposing } from "@multica/core/utils";
+import { ChevronDown, ChevronUp, Columns2, Rows3, Search, X } from "@multica/ui/icons";
 import { highlightToLines, languageForPath } from "../../../../../../packages/views/common/task-transcript/diff-highlight";
 import "../../../../../../packages/views/editor/styles/code.css";
 import { parseP4Diff } from "./p4-diff-lines";
@@ -22,6 +24,7 @@ function textRange(root: HTMLElement, from: number, to: number): Range | null {
   return range;
 }
 export const P4DiffView = memo(function P4DiffView({ diff, path, onSelection, onLoadFullContext }: { diff: string; path: string; onSelection: (text: string) => void; onLoadFullContext?: () => Promise<string> }) {
+  const copy = useP4Copy();
   const mode = useP4LayoutStore((s) => s.mode);
   const setMode = useP4LayoutStore((s) => s.setMode);
   const splitPercent = useP4LayoutStore((s) => s.splitPercent);
@@ -109,22 +112,20 @@ export const P4DiffView = memo(function P4DiffView({ diff, path, onSelection, on
       pending.current ??= onLoadFullContext();
       const value = await pending.current;
       setFullDiff(value); setExpanded(true);
-    } catch { setError("无法加载完整代码，请重试。"); }
+    } catch { setError(copy.loadError); }
     finally { pending.current = null; setLoading(false); }
   };
   const openFind = () => { setFindOpen(true); void load(); };
   useEffect(() => { if (findOpen) inputRef.current?.focus(); }, [findOpen]);
-  const scrollToLine = (index: number) => {
-    const container = scrollRef.current;
-    const element = container?.querySelector<HTMLElement>(`[data-line-index="${index}"]`);
-    if (!container || !element) return;
-    const scroller = mode === "split" ? element.closest<HTMLElement>("[data-p4-side]") : container;
-    if (!scroller) return;
-    const rect = element.getBoundingClientRect(), parent = scroller.getBoundingClientRect();
-    scroller.scrollTop += rect.top - parent.top - scroller.clientHeight / 2;
-    if (mode === "split") syncSplitScroll(scroller);
-  };
-  const syncSplitScroll = (source: HTMLElement) => {
+  const setSplitHorizontal = useCallback((left: number) => {
+    for (const side of ["old", "new"] as const) {
+      const pane = splitRef.current?.querySelector<HTMLElement>(`[data-p4-side="${side}"]`);
+      if (!pane) continue;
+      if (Math.abs(pane.scrollLeft - left) > 0.5) pane.scrollLeft = left;
+      lastHorizontal.current[side] = pane.scrollLeft;
+    }
+  }, []);
+  const syncSplitScroll = useCallback((source: HTMLElement) => {
     const otherSide = source.dataset.p4Side === "old" ? "new" : "old";
     const other = splitRef.current?.querySelector<HTMLElement>(`[data-p4-side="${otherSide}"]`);
     if (other && Math.abs(other.scrollTop - source.scrollTop) > 0.5) other.scrollTop = source.scrollTop;
@@ -133,15 +134,17 @@ export const P4DiffView = memo(function P4DiffView({ diff, path, onSelection, on
       if (horizontalRef.current) horizontalRef.current.scrollLeft = source.scrollLeft;
       setSplitHorizontal(source.scrollLeft);
     }
-  };
-  const setSplitHorizontal = (left: number) => {
-    for (const side of ["old", "new"] as const) {
-      const pane = splitRef.current?.querySelector<HTMLElement>(`[data-p4-side="${side}"]`);
-      if (!pane) continue;
-      if (Math.abs(pane.scrollLeft - left) > 0.5) pane.scrollLeft = left;
-      lastHorizontal.current[side] = pane.scrollLeft;
-    }
-  };
+  }, [setSplitHorizontal]);
+  const scrollToLine = useCallback((index: number) => {
+    const container = scrollRef.current;
+    const element = container?.querySelector<HTMLElement>(`[data-line-index="${index}"]`);
+    if (!container || !element) return;
+    const scroller = mode === "split" ? element.closest<HTMLElement>("[data-p4-side]") : container;
+    if (!scroller) return;
+    const rect = element.getBoundingClientRect(), parent = scroller.getBoundingClientRect();
+    scroller.scrollTop += rect.top - parent.top - scroller.clientHeight / 2;
+    if (mode === "split") syncSplitScroll(scroller);
+  }, [mode, syncSplitScroll]);
   useEffect(() => {
     const registry = typeof CSS !== "undefined" ? CSS.highlights : undefined;
     if (!registry || typeof Highlight === "undefined") return;
@@ -184,7 +187,7 @@ export const P4DiffView = memo(function P4DiffView({ diff, path, onSelection, on
     registry.set("p4-change-old", oldChanges); registry.set("p4-change-new", newChanges);
     return () => { registry.delete("p4-change-old"); registry.delete("p4-change-new"); };
   }, [mode, aligned]);
-  useEffect(() => { if (matches.length) scrollToLine(matches[active % matches.length]!.line); }, [matches, active]);
+  useEffect(() => { if (matches.length) scrollToLine(matches[active % matches.length]!.line); }, [matches, active, scrollToLine]);
   const capture = (element: HTMLElement) => {
     const selected = window.getSelection();
     const anchorSide = selected?.anchorNode?.parentElement?.closest("[data-p4-side]");
@@ -192,19 +195,20 @@ export const P4DiffView = memo(function P4DiffView({ diff, path, onSelection, on
     onSelection(selected && element.contains(selected.anchorNode) && element.contains(selected.focusNode) && (mode !== "split" || (!!anchorSide && anchorSide === focusSide)) ? selected.toString() : "");
   };
   return <div className="flex min-h-0 min-w-0 flex-1 flex-col" onKeyDown={(event) => {
+    if (isImeComposing(event)) return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") { event.preventDefault(); event.stopPropagation(); openFind(); }
     else if (findOpen && event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setFindOpen(false); setQuery(""); }
   }}>
     <div className="p4-diff-controls flex items-center gap-1 border-b px-3 py-1">
-      <button type="button" className="p4-diff-button p4-find-trigger" title="搜索当前文件 (Ctrl+F)" aria-label="搜索当前文件" onClick={openFind}><Search size={15} /></button>
-      <button type="button" className="p4-diff-button" title="上一个变更" aria-label="上一个变更" disabled={!blocks.length} onClick={() => { const next = block < 0 ? blocks.length - 1 : (block - 1 + blocks.length) % blocks.length; setBlock(next); scrollToLine(blocks[next]!); }}><ChevronUp size={15} /></button>
-      <button type="button" className="p4-diff-button" title="下一个变更" aria-label="下一个变更" disabled={!blocks.length} onClick={() => { const next = (block + 1) % blocks.length; setBlock(next); scrollToLine(blocks[next]!); }}><ChevronDown size={15} /></button>
-      {onLoadFullContext && <button type="button" className="p4-diff-button px-2" disabled={loading} onClick={() => expanded ? setExpanded(false) : void load()}>{loading ? "加载中…" : expanded ? "收起上下文" : "展开完整代码"}</button>}
-      <button type="button" className="p4-diff-button gap-1 px-2" aria-label={mode === "split" ? "切换为单栏" : "切换为双栏"} onClick={() => { onSelection(""); setMode(mode === "split" ? "single" : "split"); }}>{mode === "split" ? <><Columns2 size={15} />双栏</> : <><Rows2 size={15} />单栏</>}</button>
-      {findOpen && <div className="ml-auto flex items-center gap-1"><input ref={inputRef} aria-label="搜索当前文件" placeholder="搜索当前文件" className="p4-diff-search" value={query} onChange={(event) => { setQuery(event.target.value); setActive(0); }} onKeyDown={(event) => { if (event.key === "Enter" && matches.length) { event.preventDefault(); setActive((n) => (n + (event.shiftKey ? matches.length - 1 : 1)) % matches.length); } }} /><span className="min-w-12 text-center text-xs text-muted-foreground">{matches.length ? active % matches.length + 1 : 0} / {matches.length}</span><button type="button" aria-label="上一个匹配" className="p4-diff-button" disabled={!matches.length} onClick={() => setActive((n) => (n + matches.length - 1) % matches.length)}><ChevronUp size={15} /></button><button type="button" aria-label="下一个匹配" className="p4-diff-button" disabled={!matches.length} onClick={() => setActive((n) => (n + 1) % matches.length)}><ChevronDown size={15} /></button><button type="button" aria-label="关闭搜索" className="p4-diff-button" onClick={() => { setFindOpen(false); setQuery(""); }}><X size={15} /></button></div>}
+      <button type="button" className="p4-diff-button p4-find-trigger" title={copy.findShortcut} aria-label={copy.find} onClick={openFind}><Search size={15} /></button>
+      <button type="button" className="p4-diff-button" title={copy.previousChange} aria-label={copy.previousChange} disabled={!blocks.length} onClick={() => { const next = block < 0 ? blocks.length - 1 : (block - 1 + blocks.length) % blocks.length; setBlock(next); scrollToLine(blocks[next]!); }}><ChevronUp size={15} /></button>
+      <button type="button" className="p4-diff-button" title={copy.nextChange} aria-label={copy.nextChange} disabled={!blocks.length} onClick={() => { const next = (block + 1) % blocks.length; setBlock(next); scrollToLine(blocks[next]!); }}><ChevronDown size={15} /></button>
+      {onLoadFullContext && <button type="button" className="p4-diff-button px-2" disabled={loading} onClick={() => expanded ? setExpanded(false) : void load()}>{loading ? copy.loading : expanded ? copy.collapse : copy.expand}</button>}
+      <button type="button" className="p4-diff-button gap-1 px-2" aria-label={mode === "split" ? copy.singleMode : copy.splitMode} onClick={() => { onSelection(""); setMode(mode === "split" ? "single" : "split"); }}>{mode === "split" ? <><Columns2 size={15} />{copy.split}</> : <><Rows3 size={15} />{copy.single}</>}</button>
+      {findOpen && <div className="ml-auto flex items-center gap-1"><input ref={inputRef} aria-label={copy.find} placeholder={copy.find} className="p4-diff-search" value={query} onChange={(event) => { setQuery(event.target.value); setActive(0); }} onKeyDown={(event) => { if (isImeComposing(event)) return; if (event.key === "Enter" && matches.length) { event.preventDefault(); setActive((n) => (n + (event.shiftKey ? matches.length - 1 : 1)) % matches.length); } }} /><span className="min-w-12 text-center text-xs text-muted-foreground">{matches.length ? active % matches.length + 1 : 0} / {matches.length}</span><button type="button" aria-label={copy.previousMatch} className="p4-diff-button" disabled={!matches.length} onClick={() => setActive((n) => (n + matches.length - 1) % matches.length)}><ChevronUp size={15} /></button><button type="button" aria-label={copy.nextMatch} className="p4-diff-button" disabled={!matches.length} onClick={() => setActive((n) => (n + 1) % matches.length)}><ChevronDown size={15} /></button><button type="button" aria-label={copy.close} className="p4-diff-button" onClick={() => { setFindOpen(false); setQuery(""); }}><X size={15} /></button></div>}
     </div>
     {error && <div role="alert" className="px-3 py-1 text-destructive">{error}</div>}
-    <div ref={scrollRef} tabIndex={0} role="region" aria-label="Diff" className={`transcript-code min-h-0 min-w-0 flex-1 select-text ${mode === "split" ? "flex flex-col overflow-hidden" : "overflow-auto"} bg-background font-mono text-xs leading-6`} onMouseUp={(event) => capture(event.currentTarget)} onKeyUp={(event) => capture(event.currentTarget)}>
+    <div ref={scrollRef} tabIndex={0} role="region" aria-label={copy.diffRegion} className={`transcript-code min-h-0 min-w-0 flex-1 select-text ${mode === "split" ? "flex flex-col overflow-hidden" : "overflow-auto"} bg-background font-mono text-xs leading-6`} onMouseUp={(event) => capture(event.currentTarget)} onKeyUp={(event) => capture(event.currentTarget)}>
       {mode === "single" ? <pre className="m-0 min-w-max whitespace-pre py-2 font-inherit">{lines.map((line, index) => {
         if (line.kind === "hunk" || line.kind === "message") return <Fragment key={index}><span data-kind={line.kind} className={line.kind === "hunk" ? "select-none bg-muted/40 px-4 text-muted-foreground" : "px-4 text-muted-foreground"}>{line.text}</span>{"\n"}</Fragment>;
         const syntax = syntaxByIndex.get(index);
@@ -216,9 +220,9 @@ export const P4DiffView = memo(function P4DiffView({ diff, path, onSelection, on
         </span>{"\n"}</Fragment>;
       })}</pre> : <><div ref={splitRef} className="p4-split-grid" style={{ "--p4-split": `${splitPercent}%` } as CSSProperties}>
         {(["old", "new"] as const).map((side) => <Fragment key={side}>
-          {side === "new" && <P4ResizeHandle target={splitRef} variable="--p4-split" label="调整左右代码栏宽度" value={splitPercent} min={20} max={80} unit="%" onCommit={setSplitPercent} />}
-          <section role="region" aria-label={side === "old" ? "基础版本" : "本地修改"} data-p4-side={side} className="p4-split-side" onScroll={(event) => syncSplitScroll(event.currentTarget)}>
-            <div className="p4-split-header"><span>{side === "old" ? "基础版本" : "本地修改"}</span><span className="truncate">{path.split("/").at(-1)}</span></div>
+          {side === "new" && <P4ResizeHandle target={splitRef} variable="--p4-split" label={copy.resizeSplit} value={splitPercent} min={20} max={80} unit="%" onCommit={setSplitPercent} />}
+          <section role="region" aria-label={side === "old" ? copy.base : copy.local} data-p4-side={side} className="p4-split-side" onScroll={(event) => syncSplitScroll(event.currentTarget)}>
+            <div className="p4-split-header"><span>{side === "old" ? copy.base : copy.local}</span><span className="truncate">{path.split("/").at(-1)}</span></div>
             <pre className="m-0 min-w-max whitespace-pre py-2 font-inherit">{aligned.map((row, rowIndex) => {
               const item = side === "old" ? row.left : row.right;
               if (!item) return <Fragment key={rowIndex}><span className="p4-split-row p4-split-placeholder" aria-hidden> </span>{"\n"}</Fragment>;
@@ -229,7 +233,7 @@ export const P4DiffView = memo(function P4DiffView({ diff, path, onSelection, on
             })}</pre>
           </section>
         </Fragment>)}
-      </div><div ref={horizontalRef} role="region" aria-label="左右对照横向滚动" tabIndex={0} className="p4-shared-horizontal" onScroll={(event) => setSplitHorizontal(event.currentTarget.scrollLeft)}><div ref={horizontalFillRef} className="p4-shared-horizontal-fill" /></div></>}
+      </div><div ref={horizontalRef} role="region" aria-label={copy.horizontal} tabIndex={0} className="p4-shared-horizontal" onScroll={(event) => setSplitHorizontal(event.currentTarget.scrollLeft)}><div ref={horizontalFillRef} className="p4-shared-horizontal-fill" /></div></>}
     </div>
   </div>;
 });

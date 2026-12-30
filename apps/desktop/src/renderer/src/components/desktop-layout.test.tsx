@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createChatStore, registerChatStore } from "@multica/core/chat";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { useSidebar } from "@multica/ui/components/ui/sidebar";
 import { RESOURCES } from "@multica/views/locales";
@@ -42,7 +43,7 @@ vi.mock("@multica/core/paths", () => ({
   WorkspaceSlugProvider: ({ children }: { children: ReactNode }) => (
     <>{children}</>
   ),
-  paths: { workspace: () => ({ inbox: () => "/acme/inbox" }) },
+  paths: { workspace: () => ({ inbox: () => "/acme/inbox", chat: () => "/acme/chat" }) },
   useCurrentWorkspace: () => null,
 }));
 
@@ -59,7 +60,7 @@ vi.mock("@multica/core/workspace", () => ({
 }));
 
 vi.mock("@multica/views/navigation", () => ({
-  useNavigation: () => ({ push: vi.fn() }),
+  useNavigation: () => ({ push: vi.fn(), pathname: "/acme/issues" }),
   AppLink: ({ href, children, ...props }: { href: string; children: ReactNode } & React.AnchorHTMLAttributes<HTMLAnchorElement>) => <a href={href} {...props}>{children}</a>,
 }));
 
@@ -75,10 +76,12 @@ vi.mock("@multica/views/layout", () => ({
   AppBottomBar: ({ placement }: { placement?: string }) => <div data-testid="official-bar" data-placement={placement} />,
   SearchButton: () => <button data-action="search">Search</button>,
   NewIssueButton: () => <button data-action="new-issue">New issue</button>,
+  RAIL_ICON_BUTTON_CLASS: "",
   AppShellProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
   CompactNavSheet: () => null,
   GlobalShortcuts: () => null,
   NavigationProgress: () => null,
+  PreferenceSaveFailureToast: () => null,
   ShellRouteDataPrefetch: ({ children }: { children: ReactNode }) => <>{children}</>,
   SpacePanel: ({ bottomSlot }: { bottomSlot?: ReactNode }) => {
     const { open } = useSidebar();
@@ -95,8 +98,26 @@ vi.mock("@multica/views/search", () => ({
   SearchCommand: () => null,
 }));
 vi.mock("@multica/views/chat", () => ({ FloatingChat: () => null, ChatDockVisibilityProvider: ({ children }: { children: ReactNode }) => <>{children}</> }));
+vi.mock("@multica/views/chat/floating-chat", () => ({ FloatingChat: () => null }));
 vi.mock("@multica/views/star-prompt", () => ({ StarPrompt: () => null }));
 vi.mock("@multica/views/whats-new", () => ({ WhatsNewDeck: () => null }));
+vi.mock("@multica/views/layout-tour", () => ({ LayoutTour: () => null }));
+vi.mock("@multica/views/billing", () => ({ WorkspaceTrialNotices: () => null }));
+vi.mock("@multica/views/projects/components/project-chat-activity", () => ({
+  ProjectActivityProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
+vi.mock("./update-notification", () => ({
+  UpdatePromptProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
+  UpdatePromptCornerCard: () => null,
+  UpdateRailEntry: () => null,
+  useUpdatePromptSafe: () => ({
+    version: null,
+    shouldAutoOpen: false,
+    isDeferred: false,
+    dismiss: () => {},
+    install: () => {},
+  }),
+}));
 vi.mock("./tab-bar", () => ({ TabBar: () => null }));
 vi.mock("./window-overlay", () => ({ WindowOverlay: () => null }));
 
@@ -126,12 +147,13 @@ vi.mock("./tab-content", () => ({
 const { DesktopShell } = await import("./desktop-layout");
 const { useDesktopPrefsStore } = await import("@/stores/desktop-prefs-store");
 
-function renderShell() {
+function renderShell(desktopOverrides: Record<string, unknown> = {}) {
   (
     window as unknown as { desktopAPI: Record<string, unknown> }
   ).desktopAPI = {
     onNavigationGesture: () => () => {},
     onInboxOpen: () => () => {},
+    ...desktopOverrides,
   };
 
   const qc = new QueryClient({
@@ -208,10 +230,10 @@ describe("DesktopShell sidebar trigger", () => {
       "data-external-trigger",
       "true",
     );
-    // The toolbar floats over the 56px rail; the tabs start past the rest
+    // The toolbar floats over the 64px rail; the tabs start past the rest
     // of it whether or not the panel inside the card is open.
     const mainTopBar = container.querySelector('[data-slot="main-top-bar"]');
-    expect(mainTopBar).toHaveStyle({ paddingLeft: "144px" });
+    expect(mainTopBar).toHaveStyle({ paddingLeft: "136px" });
 
     fireEvent.click(
       container.querySelector('[data-sidebar="trigger"]')!,
@@ -220,7 +242,7 @@ describe("DesktopShell sidebar trigger", () => {
       "data-sidebar-state",
       "collapsed",
     );
-    expect(mainTopBar).toHaveStyle({ paddingLeft: "144px" });
+    expect(mainTopBar).toHaveStyle({ paddingLeft: "136px" });
     expect(queryByRole("status", { name: /loading workspace/i })).toBeNull();
   });
 
@@ -253,5 +275,89 @@ describe("DesktopShell sidebar trigger", () => {
       "expanded",
     );
     expect(mainTopBar).toHaveStyle({ paddingLeft: "200px" });
+  });
+
+  it("reclaims top-bar clearance in macOS fullscreen and marks Windows titleBarOverlay", () => {
+    let onFullScreen: ((fullScreen: boolean) => void) | null = null;
+    const { container, unmount } = renderShell({
+      appInfo: { version: "0.14.1", os: "macos" },
+      isFullScreen: () => false,
+      onFullScreenChanged: (cb: (fullScreen: boolean) => void) => {
+        onFullScreen = cb;
+        return () => {
+          onFullScreen = null;
+        };
+      },
+    });
+
+    const mainTopBar = container.querySelector('[data-slot="main-top-bar"]');
+    expect(mainTopBar).toHaveStyle({ paddingLeft: "136px" });
+    expect(mainTopBar).not.toHaveAttribute("data-titlebar-overlay");
+
+    act(() => onFullScreen?.(true));
+    expect(mainTopBar).toHaveStyle({ paddingLeft: "60px" });
+    unmount();
+
+    const winRender = renderShell({
+      appInfo: { version: "0.14.1", os: "windows" },
+      isFullScreen: () => false,
+      onFullScreenChanged: () => () => {},
+    });
+    const winTopBar = winRender.container.querySelector('[data-slot="main-top-bar"]');
+    expect(winTopBar).toHaveStyle({ paddingLeft: "60px" });
+    expect(winTopBar).toHaveAttribute("data-titlebar-overlay", "true");
+  });
+
+  it("keeps desktop canvas framing and chat menu shortcuts working on touch-primary Windows devices", () => {
+    const toggleSpy = vi.fn();
+    const startNewChatSpy = vi.fn();
+    const chatStore = createChatStore({
+      storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    });
+    chatStore.setState({
+      floatingChatEnabled: true,
+      toggle: toggleSpy,
+      startNewChat: startNewChatSpy,
+    });
+    registerChatStore(chatStore);
+
+    const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
+      matches: query === "(pointer: coarse)",
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }) as MediaQueryList);
+
+    let onAppMenuCommand: ((cmd: string) => void) | null = null;
+    try {
+      const { container } = renderShell({
+        appInfo: { version: "0.17.0", os: "windows" },
+        onAppMenuCommand: (cb: (cmd: string) => void) => {
+          onAppMenuCommand = cb;
+          return () => {
+            onAppMenuCommand = null;
+          };
+        },
+      });
+
+      const canvas = container.querySelector('[data-slot="main-canvas"]');
+      expect(canvas).toHaveClass("mb-2");
+      expect(canvas?.querySelector('[data-slot="desktop-content-card"]')).toHaveClass("ring-hairline", "ring-page-border");
+      expect(canvas).not.toHaveClass("md:pointer-coarse:mb-2");
+
+      act(() => {
+        onAppMenuCommand?.("toggle-chat");
+        onAppMenuCommand?.("new-chat");
+      });
+
+      expect(toggleSpy).toHaveBeenCalledTimes(1);
+      expect(startNewChatSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      matchMediaSpy.mockRestore();
+    }
   });
 });

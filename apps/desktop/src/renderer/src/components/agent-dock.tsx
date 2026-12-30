@@ -5,7 +5,7 @@ import { deriveWorkloadDetail } from "@multica/core/agents/derive-presence";
 import { agentListOptions } from "@multica/core/workspace/queries";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import { issueDetailOptions } from "@multica/core/issues";
-import { useWorkspacePaths } from "@multica/core/paths";
+import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
 import { ActorAvatar } from "@multica/ui/components/common/actor-avatar";
 import { AppLink } from "@multica/views/navigation";
 import { useT } from "@multica/views/i18n";
@@ -33,7 +33,7 @@ export function AgentDock({ workspaceId, requestedAgent }: { workspaceId: string
   const selected = active.find((item) => item.agent.id === pendingId) ?? active[0];
   const issueId = selected?.current?.issue_id || "";
   const { data: issue } = useQuery({ ...issueDetailOptions(workspaceId, issueId), enabled: !!issueId });
-  const { data: messages, isError: messagesError } = useTaskMessages(selected?.current?.id ?? "", selected?.current?.status === "running", !!selected?.current?.id);
+  const { data: messages, isError: messagesError } = useTaskMessages(selected?.current ?? { id: "", completed_at: null }, selected?.current?.status === "running", !!selected?.current?.id);
   const recent = useMemo(() => buildTimeline(messages ?? []).filter((item) => (item.type === "text" || item.type === "error") && item.content?.trim()).slice(-3), [messages]);
   const started = selected?.current?.started_at;
   const minutes = started ? Math.max(0, Math.floor((now - new Date(started).getTime()) / 60000)) : null;
@@ -57,7 +57,7 @@ export function AgentDock({ workspaceId, requestedAgent }: { workspaceId: string
           <AppLink href={paths.agentDetail(selected.agent.id)} className="text-caption text-brand hover:underline">{t(($) => $.dock.open_agent)} ↗</AppLink>
         </div>
         <div className="mt-5 rounded-md border bg-surface p-3"><p className="text-caption font-semibold text-muted-foreground">{t(($) => $.dock.current_task)}</p>
-          {issueId ? <AppLink href={paths.issueDetail(issueId)} className="mt-2 block text-label text-brand hover:underline">{issue ? `${issue.identifier} ${issue.title}` : t(($) => $.dock.loading)}</AppLink> : <p className="mt-2 text-label">{selected.current?.trigger_summary || (selected.current?.chat_session_id ? t(($) => $.dock.chat_task) : t(($) => $.dock.no_issue))}</p>}
+          {issueId ? <AppLink href={paths.issueDetail(issueRouteRef({ id: issueId, identifier: issue?.identifier }))} className="mt-2 block text-label text-brand hover:underline">{issue ? `${issue.identifier} ${issue.title}` : t(($) => $.dock.loading)}</AppLink> : <p className="mt-2 text-label">{selected.current?.trigger_summary || (selected.current?.chat_session_id ? t(($) => $.dock.chat_task) : t(($) => $.dock.no_issue))}</p>}
           {selected.current?.chat_session_id && <AppLink href={paths.chatSession(selected.current.chat_session_id)} className="mt-2 inline-block text-caption text-brand hover:underline">{t(($) => $.dock.open_chat)} ↗</AppLink>}
         </div>
         {selected.current?.trigger_summary && issueId && <p className="mt-3 whitespace-pre-wrap text-caption text-muted-foreground">{selected.current.trigger_summary}</p>}

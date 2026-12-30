@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 /** Allow late-loaded timeline content a short period to settle after a jump. */
 export const JUMP_FOLLOW_MS = 2000;
@@ -14,7 +14,7 @@ export function useJumpToLatest(scrollContainerEl: HTMLElement | null) {
     cancelJumpRef.current?.();
     let stopped = false;
     let correction: ReturnType<typeof setTimeout> | undefined;
-    let deadline: ReturnType<typeof setTimeout> | undefined;
+
     let observer: ResizeObserver | undefined;
     const inputs = ["wheel", "touchstart", "pointerdown"] as const;
     const doc = el.ownerDocument;
@@ -22,7 +22,7 @@ export function useJumpToLatest(scrollContainerEl: HTMLElement | null) {
       if (stopped) return;
       stopped = true;
       if (correction !== undefined) clearTimeout(correction);
-      if (deadline !== undefined) clearTimeout(deadline);
+      clearTimeout(deadline);
       observer?.disconnect();
       for (const type of inputs) el.removeEventListener(type, stop);
       doc.removeEventListener("keydown", stop, true);
@@ -36,6 +36,7 @@ export function useJumpToLatest(scrollContainerEl: HTMLElement | null) {
     for (const type of inputs) el.addEventListener(type, stop, { passive: true });
     doc.addEventListener("keydown", stop, { capture: true, passive: true });
     cancelJumpRef.current = stop;
+    const deadline = setTimeout(stop, JUMP_FOLLOW_MS);
     toBottom();
     if (stopped) return;
     if (typeof ResizeObserver !== "undefined") {
@@ -46,7 +47,6 @@ export function useJumpToLatest(scrollContainerEl: HTMLElement | null) {
       observer.observe(el);
       for (const child of Array.from(el.children)) observer.observe(child);
     }
-    deadline = setTimeout(stop, JUMP_FOLLOW_MS);
   }, [scrollContainerEl]);
 
   const jumpToTop = useCallback(() => {
@@ -54,5 +54,43 @@ export function useJumpToLatest(scrollContainerEl: HTMLElement | null) {
     if (scrollContainerEl) scrollContainerEl.scrollTop = 0;
   }, [scrollContainerEl]);
 
-  return { visible: !!scrollContainerEl, jump, jumpToTop };
+  const cancel = useCallback(() => cancelJumpRef.current?.(), []);
+  return { visible: !!scrollContainerEl, jump, jumpToTop, cancel };
+}
+
+/**
+ * A mounted last row can still be several screens below the reader. Observe
+ * the end of both list layouts without sampling scroll or comment geometry.
+ */
+export function useTimelineTailAway(container: HTMLElement | null, end: HTMLElement | null) {
+  const [away, setAway] = useState(false);
+  useEffect(() => {
+    if (!container || !end || typeof IntersectionObserver === "undefined") {
+      setAway(false);
+      return;
+    }
+    let observer: IntersectionObserver | undefined;
+    let margin = -1;
+    const observe = () => {
+      const screen = container.clientHeight;
+      if (margin === screen) return;
+      margin = screen;
+      observer?.disconnect();
+      observer = new IntersectionObserver((entries, source) => {
+        const entry = entries.at(-1);
+        if (!entry || source !== observer) return;
+        setAway(!entry.isIntersecting && entry.boundingClientRect.top >= (entry.rootBounds?.bottom ?? 0));
+      }, { root: container, rootMargin: `0px 0px ${screen}px 0px` });
+      observer.observe(end);
+    };
+    observe();
+    const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(observe);
+    resize?.observe(container);
+    return () => {
+      resize?.disconnect();
+      observer?.disconnect();
+      observer = undefined;
+    };
+  }, [container, end]);
+  return away;
 }

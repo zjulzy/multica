@@ -11,10 +11,11 @@ const state = vi.hoisted(() => ({
 vi.mock("@multica/core/agents/queries", () => ({ agentTaskSnapshotOptions: () => ({ queryKey: ["tasks"] }) }));
 vi.mock("@multica/core/workspace/queries", () => ({ agentListOptions: () => ({ queryKey: ["agents"] }) }));
 vi.mock("@multica/core/issues", () => ({ issueDetailOptions: (_ws: string, id: string) => ({ queryKey: ["issue", id] }) }));
-vi.mock("@multica/core/chat/queries", () => ({ useTaskMessages: (id: string) => { state.seenTasks.push(id); return { data: [{ seq: 1, type: "text", content: "Checking references" }] }; } }));
+vi.mock("@multica/core/chat/queries", () => ({ useTaskMessages: ({ id }: { id: string }) => { state.seenTasks.push(id); return { data: [{ seq: 1, type: "text", content: "Checking references" }] }; } }));
 vi.mock("@multica/views/common/task-transcript", () => ({ buildTimeline: (messages: unknown[]) => messages }));
 vi.mock("@tanstack/react-query", () => ({ useQuery: ({ queryKey }: { queryKey: string[] }) => ({ data: queryKey[0] === "agents" ? state.agents : queryKey[0] === "tasks" ? (state.failTasks ? undefined : state.tasks) : { identifier: "MUL-7", title: "Fix issue" }, isLoading: false, isError: queryKey[0] === "tasks" && state.failTasks, refetch: state.refetch }) }));
-vi.mock("@multica/core/paths", () => ({ useWorkspacePaths: () => ({ agentDetail: (id: string) => `/agents/${id}`, issueDetail: (id: string) => `/issues/${id}`, chatSession: (id: string) => `/chat/${id}` }) }));
+vi.mock("@multica/core/paths", () => ({
+  issueRouteRef: ({ id, identifier }: { id: string; identifier: string }) => identifier || id, useWorkspacePaths: () => ({ agentDetail: (id: string) => `/agents/${id}`, issueDetail: (id: string) => `/issues/${id}`, chatSession: (id: string) => `/chat/${id}` }) }));
 vi.mock("@multica/core/workspace/avatar-url", () => ({ resolvePublicFileUrl: () => null }));
 vi.mock("@multica/ui/components/common/actor-avatar", () => ({ ActorAvatar: ({ name }: { name: string }) => <span>{name[0]}</span> }));
 vi.mock("@multica/views/navigation", () => ({ AppLink: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a> }));
@@ -25,14 +26,14 @@ import { AgentDock } from "./agent-dock";
 describe("AgentDock", () => {
   it("selects the requested active agent and switches between real task summaries", () => {
     const { rerender } = render(<AgentDock workspaceId="ws" requestedAgent={{ agentId: "a" }} />);
-    expect(screen.getByRole("link", { name: "MUL-7 Fix issue" })).toHaveAttribute("href", "/issues/i1");
+    expect(screen.getByRole("link", { name: "MUL-7 Fix issue" })).toHaveAttribute("href", "/issues/MUL-7");
     expect(screen.getByText("Checking references")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Bob/ }));
     expect(screen.getByText("Review code")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Open chat/ })).toHaveAttribute("href", "/chat/chat-2");
     expect(screen.getByRole("link", { name: /Open agent/ })).toHaveAttribute("href", "/agents/b");
     rerender(<AgentDock workspaceId="ws" requestedAgent={{ agentId: "a" }} />);
-    expect(screen.getByRole("link", { name: "MUL-7 Fix issue" })).toHaveAttribute("href", "/issues/i1");
+    expect(screen.getByRole("link", { name: "MUL-7 Fix issue" })).toHaveAttribute("href", "/issues/MUL-7");
   });
   it("starts with the requested agent without loading the first agent's task", () => {
     state.seenTasks = [];

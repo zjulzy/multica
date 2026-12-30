@@ -1,8 +1,10 @@
-const options: KeyframeAnimationOptions = { duration: 240, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
+import { prefersReducedMotion } from "@multica/core/appearance";
+import { UI_EASE_IN_CSS, UI_EASE_OUT_CSS, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
+
 
 function motionAllowed(element: HTMLElement) {
   return document.documentElement.dataset.interfaceMotion === "on"
-    && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    && !prefersReducedMotion()
     && typeof element.animate === "function";
 }
 
@@ -14,7 +16,7 @@ export function fadeReplyIn(element: HTMLElement) {
   element.style.height = "0px";
   requestAnimationFrame(() => {
     if (!element.isConnected || !motionAllowed(element)) { element.style.height = ""; element.style.overflow = oldOverflow; return; }
-    const animation = element.animate([{ height: "0px" }, { height: `${height}px` }], { ...options, fill: "forwards" });
+    const animation = element.animate([{ height: "0px" }, { height: `${height}px` }], { duration: UI_MOTION_DURATION.standard * 1000, easing: UI_EASE_OUT_CSS, fill: "forwards" });
     animation.finished.then(() => { element.style.height = ""; element.style.overflow = oldOverflow; animation.cancel(); }, () => { element.style.height = ""; element.style.overflow = oldOverflow; });
   });
 }
@@ -33,7 +35,7 @@ export function fadeReplyOut(element: HTMLElement, commit: () => void): () => vo
     if (!motionAllowed(element)) { active = false; commit(); return; }
     const height = element.getBoundingClientRect().height;
     element.style.overflow = "clip";
-    animation = element.animate([{ height: `${height}px` }, { height: "0px" }], { ...options, fill: "forwards" });
+    animation = element.animate([{ height: `${height}px` }, { height: "0px" }], { duration: UI_MOTION_DURATION.fast * 1000, easing: UI_EASE_IN_CSS, fill: "forwards" });
     animation.finished.then(() => {
       if (active) { active = false; commit(); }
     }, () => { if (active) { active = false; commit(); } });

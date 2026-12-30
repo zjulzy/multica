@@ -38,7 +38,7 @@ export function AutopilotsPanel() {
   const { pathname, searchParams, push } = useNavigation();
   const wsId = useCurrentWorkspace()?.id;
   const setScope = useAutopilotsViewStore((s) => s.setScope);
-  const { data: autopilots = EMPTY_AUTOPILOTS } = useQuery({
+  const { data: autopilots = EMPTY_AUTOPILOTS, isLoading } = useQuery({
     ...autopilotListOptions(wsId ?? ""),
     enabled: !!wsId,
   });
@@ -84,7 +84,7 @@ export function AutopilotsPanel() {
           />
         </PanelList>
 
-        <PanelSection label={t(($) => $.panels.autopilots.templates)}>
+        {!isLoading && <PanelSection label={t(($) => $.panels.autopilots.templates)}>
           <PanelList>
             {AUTOPILOT_TEMPLATES.slice(0, PANEL_TEMPLATE_LIMIT).map((template) => {
               const Icon = template.icon;
@@ -100,7 +100,7 @@ export function AutopilotsPanel() {
               );
             })}
           </PanelList>
-        </PanelSection>
+        </PanelSection>}
         {persistentPins && <SharedPinnedSection />}
       </PanelBody>
     </>

@@ -24,8 +24,8 @@ export function issueUnreadOptions(wsId: string) {
 }
 
 /** Only offer write actions once this server has returned the unread list. */
-export function useIssueUnreadAvailable(wsId: string): boolean {
-  return useQuery(issueUnreadOptions(wsId)).isSuccess;
+export function useIssueUnreadAvailable(wsId: string, enabled = true): boolean {
+  return useQuery({ ...issueUnreadOptions(wsId), enabled: enabled && !!wsId }).isSuccess;
 }
 
 /**

@@ -23,7 +23,6 @@ import {
   shortcutMatchesEvent,
 } from "@multica/core/shortcuts";
 import { isImeComposing } from "@multica/core/utils";
-import { useIssueDraftStore } from "@multica/core/issues/stores/draft-store";
 import {
   inboxListOptions,
   archivedInboxPagesOptions,
@@ -55,6 +54,7 @@ import {
 } from "@multica/core/inbox/filter-store";
 
 import { IssueDetail, issueHighlightMementoKey } from "../../issues/components/issue-detail";
+import { openQuickCreateFullForm } from "./quick-create-recovery";
 import { InboxIssueContent } from "./inbox-issue-preview";
 import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { IssuePeekHost } from "../../issues/components/issue-peek";
@@ -73,7 +73,7 @@ import {
   ChevronLeft,
   ListChecks,
   ArrowLeft,
-} from "lucide-react";
+} from "@multica/ui/icons";
 import type { InboxItem } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
@@ -117,7 +117,6 @@ import {
 } from "./inbox-display";
 import { AutopilotQuotaNotice } from "./autopilot-quota-notice";
 import { useT } from "../../i18n";
-import { useIssueLimitUpgradePrompt } from "../../modals/use-issue-limit-upgrade-prompt";
 
 const INBOX_LIST_DEFAULT_SIZE = 260;
 const INBOX_LIST_MIN_SIZE = 240;
@@ -162,10 +161,6 @@ export function InboxSurface({
   const queryClient = useQueryClient();
   const { t } = useT("inbox");
   const { t: tCommon } = useT("common");
-  const showIssueLimitUpgradePrompt = useIssueLimitUpgradePrompt();
-  const showAutopilotQuotaRecoveryPrompt = useIssueLimitUpgradePrompt(
-    "autopilot_quota",
-  );
   const { view, selectedKey, setView, setSelectedKey, onUnresolvedSelection } = controller;
   const [deleteTarget, setDeleteTarget] = useState<InboxItem | null>(null);
   // The row the user opened under the unread filter. Opening it marks it read,
@@ -269,6 +264,7 @@ export function InboxSurface({
   const detailKey = useDeferredValue(selectedKey);
   const detailSwapping = detailKey !== selectedKey;
   const detailItem = resolveDetailItem(selectionItems, selectedKey, detailKey);
+  const appRequestId = detailItem?.type.startsWith("app_") ? detailItem.details?.request_id : undefined;
 
   // The gap above is invisible to the navigation adapter — the inbox stays on
   // the same route and only rewrites `?issue=` — so report it explicitly and
@@ -430,7 +426,7 @@ export function InboxSurface({
   // by issue) and a fresh mount with a cleared memento entry lands by itself.
   const [highlightRequestToken, setHighlightRequestToken] = useState(0);
   const handleSelect = (item: InboxItem) => {
-    if (item.issue_id) beginIssuePerformance(item.issue_id);
+    if (process.env.NODE_ENV !== "production" && item.issue_id) beginIssuePerformance(item.issue_id);
     const nextKey = item.issue_id ?? item.id;
     // Every click on a notification row is a fresh deep-link intent: clear
     // the "highlight already landed" memento entry so the comment jump runs
@@ -833,7 +829,7 @@ export function InboxSurface({
     >
       {/* Shift+Click on an issue mention peeks it over the detail pane. */}
       <IssuePeekHost key={detailItem.issue_id}>
-        <InboxIssueContent issueId={detailItem.issue_id} highlightCommentId={detailItem.details?.comment_id ?? undefined} highlightRequestToken={highlightRequestToken} leadingAction={compactBackAction}>
+        <InboxIssueContent issueId={detailItem.issue_id} highlightAppRequestId={appRequestId} highlightCommentId={detailItem.details?.comment_id ?? undefined} highlightRequestToken={highlightRequestToken} leadingAction={compactBackAction}>
         <IssueDetail
           key={detailItem.issue_id}
           issueId={detailItem.issue_id}
@@ -843,6 +839,7 @@ export function InboxSurface({
               ? "multica_inbox_dock_issue_detail_layout"
               : "multica_inbox_issue_detail_layout"
           }
+          highlightAppRequestId={appRequestId}
           highlightCommentId={detailItem.details?.comment_id ?? undefined}
           highlightRequestToken={highlightRequestToken}
           enableGlobalFindShortcut={!contentInert}
@@ -876,7 +873,6 @@ export function InboxSurface({
       {isAutopilotQuotaNotice(detailItem.type) ? (
         <AutopilotQuotaNotice
           item={detailItem}
-          onOpenRecovery={showAutopilotQuotaRecoveryPrompt}
         />
       ) : detailItem.body ? (
         <div className="mt-4 whitespace-pre-wrap text-body leading-relaxed text-foreground">
@@ -904,13 +900,6 @@ export function InboxSurface({
                   await retrySourceContextMutation.mutateAsync(detailItem.details!.task_id!);
                   toast.success(t(($) => $.toasts.source_context_retry_started));
                 } catch (error) {
-                  if (
-                    error instanceof ApiError &&
-                    errorCode(error) === "issue_limit_reached"
-                  ) {
-                    showIssueLimitUpgradePrompt();
-                    return;
-                  }
                   toast.error(
                     error instanceof ApiError &&
                       errorCode(error) === "source_context_retry_unavailable"
@@ -927,19 +916,7 @@ export function InboxSurface({
           <Button
             size="sm"
             onClick={() => {
-              // Seed the legacy advanced form with the original prompt so the
-              // user can recover their input in the full editor instead of
-              // retyping. The agent picker hint becomes the assignee
-              // candidate (still editable).
-              const prompt = detailItem.details?.original_prompt ?? "";
-              const agentId = detailItem.details?.agent_id;
-              useIssueDraftStore.getState().setManual({
-                description: prompt,
-                ...(agentId
-                  ? { assigneeType: "agent" as const, assigneeId: agentId }
-                  : {}),
-              });
-              useModalStore.getState().open("create-issue");
+              void openQuickCreateFullForm(detailItem, () => toast.error(t(($) => $.errors.quick_create_recovery_failed)));
             }}
           >
             {t(($) => $.detail.edit_advanced)}
@@ -1125,4 +1102,3 @@ export function InboxSurface({
 
   return content;
 }
-

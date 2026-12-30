@@ -25,7 +25,7 @@ export function ChatDockSurface({ workspaceId, workspaceSlug, path, onPathChange
   const queryClient = useQueryClient();
   const parent = useNavigation();
   const chatPath = `/${encodeURIComponent(workspaceSlug)}/chat`;
-  const parsed = new URL(path, "https://multica.invalid");
+  const parsed = useMemo(() => new URL(path, "https://multica.invalid"), [path]);
   const sessionId = parsed.searchParams.get("session");
   const mustVerify = !!(validateSession && sessionId);
   const targetRef = useRef<{ path: string; validationId: number; visible: boolean } | null>(null);
@@ -75,7 +75,7 @@ export function ChatDockSurface({ workspaceId, workspaceSlug, path, onPathChange
     };
     return { ...parent, pathname: parsed.pathname, searchParams: parsed.searchParams, hash: parsed.hash,
       push: (next) => route(next, false), replace: (next) => route(next, true) };
-  }, [parent, path, chatPath, onPathChange]);
+  }, [parent, parsed, chatPath, onPathChange]);
   if (mustVerify && !verification.isSuccess) {
     if (verification.isError && !denied) return <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 p-4 text-muted-foreground"><p>{t(($) => $.page.session_link_retry_hint)}</p><Button variant="outline" size="sm" onClick={() => void verification.refetch()}>{t(($) => $.page.session_link_retry)}</Button></div>;
     return <div role="status" className="flex flex-1 items-center justify-center text-muted-foreground">{t(($) => $.page.session_link_loading)}</div>;

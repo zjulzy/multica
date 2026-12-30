@@ -1,4 +1,4 @@
-import { Activity, Profiler, createElement, type ReactNode } from "react";
+import { Activity, Profiler, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
 /** Experimental isolated roots. Not connected to the desktop shell. */
@@ -9,12 +9,12 @@ export class IndependentIssueCache {
   constructor(private readonly host: HTMLElement, private readonly headerHost?: HTMLElement) {}
 
   private tree(mode: "visible" | "hidden", content: ReactNode) {
-    const activity = createElement(Activity, { mode, children: content });
+    const activity = <Activity mode={mode}>{content}</Activity>;
     return import.meta.env.DEV
-      ? createElement(Profiler, { id: "pinned-issue", onRender: (_id, phase, actualDuration, baseDuration, startTime, commitTime) => {
+      ? <Profiler id="pinned-issue" onRender={(_id, phase, actualDuration, baseDuration, startTime, commitTime) => {
           const afterCommitMs = performance.now() - commitTime;
           if (actualDuration >= 50 || afterCommitMs >= 50) console.info("[pinned-cache-performance]", JSON.stringify({ kind: "react-render", mode, phase, actualMs: Math.round(actualDuration), baseMs: Math.round(baseDuration), renderElapsedMs: Math.round(commitTime - startTime), commitToCallbackMs: Math.round(afterCommitMs) }));
-        }, children: activity })
+        }}>{activity}</Profiler>
       : activity;
   }
 

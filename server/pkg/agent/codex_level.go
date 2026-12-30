@@ -6,21 +6,27 @@ import (
 	"time"
 )
 
+// Keep only the confirmed defaults across turns, never the thread transcript.
+type codexThreadSelection struct {
+	Model           string `json:"model"`
+	ReasoningEffort string `json:"reasoningEffort"`
+}
+
 // Only the active app-server knows which model a local default or resumed
 // thread actually selected. Keep a deferred effort out of thread config.
 func (c *codexClient) resolveTurnLevel(ctx context.Context, opts ExecOptions, result json.RawMessage) string {
+	// A warm turn skips thread setup but still needs its own override and
+	// monitor callback. Only a fresh setup replaces the thread defaults.
+	if result != nil {
+		var selection codexThreadSelection
+		if err := json.Unmarshal(result, &selection); err != nil {
+			selection = codexThreadSelection{}
+		}
+		c.threadSelection = selection
+	}
+	thread := c.threadSelection
 	level := opts.ThinkingLevel
 	pending := opts.PendingCodexLevel
-	if pending == "" && opts.OnCodexLevel == nil {
-		return level
-	}
-	var thread struct {
-		Model           string `json:"model"`
-		ReasoningEffort string `json:"reasoningEffort"`
-	}
-	if err := json.Unmarshal(result, &thread); err != nil {
-		thread.Model, thread.ReasoningEffort = "", ""
-	}
 	if opts.Model == "" && level == "" && thread.Model != "" && pending != "" &&
 		IsKnownThinkingValue("codex", pending) && c.modelSupportsLevel(ctx, thread.Model, pending) {
 		level = pending

@@ -1,6 +1,6 @@
 type IssuePerformance = { startedAt: number; requestAt?: number; responseAt?: number };
 const pending = new Map<string, IssuePerformance>();
-const enabled = () => process.env.NODE_ENV !== "production" && typeof performance !== "undefined";
+const enabled = () => typeof performance !== "undefined";
 
 export function beginIssuePerformance(issueId: string) {
   if (!enabled()) return;

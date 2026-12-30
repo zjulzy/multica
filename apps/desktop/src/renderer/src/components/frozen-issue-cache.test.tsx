@@ -13,7 +13,7 @@ describe("frozen issue cache prototype", () => {
     const start = vi.fn(() => vi.fn());
     const effects = vi.fn();
     const cache = new FrozenIssueCache(host, header);
-    const page = (id: string) => (target: HTMLElement | null, lifecycle: Parameters<Parameters<typeof cache.show>[1]>[1]) => {
+    const page = (id: string) => function renderPage(target: HTMLElement | null, lifecycle: Parameters<Parameters<typeof cache.show>[1]>[1]) {
       function Content() {
         const [count, setCount] = useState(0);
         useEffect(() => { effects(id); return lifecycle.track(start); }, []);

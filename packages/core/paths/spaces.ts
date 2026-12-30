@@ -8,18 +8,21 @@
 
 export type AppSpaceId =
   | "work"
+  | "docs"
   | "team"
   | "chat"
   | "autopilots"
   | "liwork"
+  | "performance"
   | "settings";
 
 /** Settings lives in the rail footer rather than the space list. */
-export type RailSpaceId = Exclude<AppSpaceId, "settings" | "liwork">;
+export type RailSpaceId = Exclude<AppSpaceId, "settings" | "liwork" | "performance">;
 
 /** Spaces in rail order. */
 export const RAIL_SPACES: readonly RailSpaceId[] = [
   "work",
+  "docs",
   "team",
   "chat",
   "autopilots",
@@ -36,11 +39,14 @@ const SPACE_BY_SEGMENT: Record<string, AppSpaceId> = {
   squads: "team",
   members: "team",
   skills: "team",
+  docs: "docs",
+  apps: "team",
   runtimes: "team",
   usage: "team",
   chat: "chat",
   autopilots: "autopilots",
   liwork: "liwork",
+  performance: "performance",
   settings: "settings",
 };
 

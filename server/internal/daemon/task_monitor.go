@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/pkg/agent"
+	"github.com/multica-ai/multica/server/pkg/awakeclock"
 )
 
 // A task lives here only while handleTask owns it. Never expose the raw task,
@@ -56,6 +57,7 @@ type taskMonitor struct {
 	workspace                          string
 	data                               monitorSnapshot
 	started, activity, supplementStart time.Time
+	sleepActivity                      func() (time.Duration, time.Duration, bool)
 	levelSkipped                       bool
 	calls                              map[string]monitoredCall
 	seed                               maphash.Seed
@@ -339,13 +341,26 @@ func (m *taskMonitor) observe(msg agent.Message, now time.Time) {
 	}
 }
 
+func (m *taskMonitor) setSleepActivity(activity func() (time.Duration, time.Duration, bool)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sleepActivity = activity
+}
+
 func (m *taskMonitor) snapshot(now time.Time, alerts bool) monitorSnapshot {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	row := m.data
 	row.Alerts = []string{}
 	row.ElapsedMs = max(int64(0), now.Sub(m.started).Milliseconds())
-	row.InactiveMs = max(int64(0), now.Sub(m.activity).Milliseconds())
+	inactive := now.Sub(m.activity)
+	if m.sleepActivity != nil {
+		awake := awakeclock.Now()
+		_, last := effectiveSleepActivity(awake, m.sleepActivity)
+		// Clamp before subtracting: no sleep is represented by MinInt64.
+		inactive = awake - max(awake-inactive, last)
+	}
+	row.InactiveMs = max(int64(0), inactive.Milliseconds())
 	var oldest time.Time
 	for _, call := range m.calls {
 		if oldest.IsZero() || call.start.Before(oldest) {
@@ -355,7 +370,7 @@ func (m *taskMonitor) snapshot(now time.Time, alerts bool) monitorSnapshot {
 		}
 	}
 	if alerts {
-		if row.Stage == "running" && len(m.calls) == 0 && now.Sub(m.activity) >= 5*time.Minute {
+		if row.Stage == "running" && len(m.calls) == 0 && inactive >= 5*time.Minute {
 			row.Alerts = append(row.Alerts, "idle")
 		}
 		if !m.streak[0].IsZero() {

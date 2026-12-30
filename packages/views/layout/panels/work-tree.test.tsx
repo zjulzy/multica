@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
+import { act, fireEvent, renderHook, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DragEndEvent } from "@dnd-kit/core";
 import type { IssueViewPreference } from "@multica/core/api/schemas";
 import { issueViewPreferenceOptions } from "@multica/core/issue-views/preferences";
@@ -20,9 +20,15 @@ import {
   useSidebarTreeStore,
   type SidebarProjectSettings,
 } from "@multica/core/issues/stores/sidebar-tree-store";
+import type { SidebarFolder } from "@multica/core/projects/folder-tree";
 import type { Project } from "@multica/core/types";
+import { DropdownMenuItem } from "@multica/ui/components/ui/dropdown-menu";
 import { renderWithI18n } from "../../test/i18n";
-import { ProjectsSection } from "./work-tree";
+import { registerProjectFoldersExtension, type ProjectFolders } from "../../extensions";
+import { issueKeys } from "@multica/core/issues/queries";
+import { useSidebarKeptStore } from "@multica/core/issues/stores/sidebar-kept-store";
+import type { Issue, ListIssuesResponse } from "@multica/core/types";
+import { ProjectsSection, useIssueInTree } from "./work-tree";
 
 const apiMock = vi.hoisted(() => ({ putIssueViewPreference: vi.fn(), getBaseUrl: () => "https://test.example" }));
 vi.mock("@multica/core/api", async (importOriginal) => ({
@@ -61,6 +67,7 @@ vi.mock("@multica/core/auth", () => {
   };
 });
 vi.mock("../../navigation", () => ({
+  useWarmRoute: () => undefined,
   useIntentNavigate: () => vi.fn(),
   useNavigation: () => ({ getShareableUrl: (path: string) => `https://app.example${path}` }),
   AppLink: ({
@@ -93,6 +100,32 @@ beforeEach(() => {
     .mockReset()
     .mockImplementation(async ({ prefs }: { prefs: Record<string, unknown> }) => savedPrefs(prefs));
 });
+
+afterEach(() => registerProjectFoldersExtension(null));
+
+const GROWTH: SidebarFolder = { id: "f1", name: "Growth", parent_id: null };
+const ADS: SidebarFolder = { id: "f2", name: "Ads", parent_id: "f1" };
+const moveProject = vi.fn();
+
+/** Registers folders the way packages/ee provides them. */
+function provideFolders(folders: SidebarFolder[], folderOf: Record<string, string> = {}, canFile = true) {
+  moveProject.mockReset();
+  const value: ProjectFolders = {
+    folders,
+    folderOf: new Map(Object.entries(folderOf)),
+    canFile,
+    moveProject,
+    labels: { group: "Folder", noFolder: "No folder", empty: "No projects", addTo: (name) => `Add to ${name}` },
+  };
+  registerProjectFoldersExtension({
+    useProjectFolders: () => value,
+    AddMenuItems: ({ parent }) => <DropdownMenuItem>{parent ? "New subfolder" : "New folder"}</DropdownMenuItem>,
+    FolderMenu: () => null,
+    ProjectMenuItems: () => null,
+    CreateProjectField: () => null,
+    Host: () => null,
+  });
+}
 
 const savedPrefs = (prefs: Record<string, unknown>): IssueViewPreference => ({
   scope_type: "sidebar_projects",
@@ -177,7 +210,7 @@ describe("ProjectsSection", () => {
   });
 
   it("expands a project in place, keeping its count", () => {
-    renderSection();
+    renderSection(PROJECTS, { showCount: true });
     expect(screen.getAllByText("3")).toHaveLength(3);
 
     fireEvent.click(screen.getByRole("button", { name: "Issues in Mobile" }));
@@ -199,6 +232,110 @@ describe("ProjectsSection", () => {
     const { prefs } = apiMock.putIssueViewPreference.mock.calls[0]![0];
     expect(prefs.order).toEqual([NO_PROJECT_ORDER_ID, "p3", "p1", "p2", "p9"]);
     expect(prefs.projects.ordering).toBe("manual");
+  });
+
+  it("files projects under their folders, which only expand", () => {
+    provideFolders([GROWTH], { p2: "f1" });
+    renderSection([project("p1", "Desktop"), project("p2", "Mobile")], {}, []);
+    expect(screen.queryByRole("link", { name: "Mobile" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Growth" }));
+    expect(useSidebarTreeStore.getState().expanded).toEqual(["folder:f1"]);
+    const mobile = screen.getByRole("link", { name: "Mobile" });
+    expect(mobile.closest("ul")).toHaveAttribute("id", screen.getByRole("button", { name: "Growth" }).getAttribute("aria-controls"));
+    expect(rowNames()).toEqual(["No project", "Mobile", "Desktop"]);
+  });
+
+  it("keeps an empty folder so projects can be filed in it", () => {
+    provideFolders([GROWTH]);
+    renderSection(PROJECTS, {}, []);
+    fireEvent.click(screen.getByRole("button", { name: "Growth" }));
+    expect(screen.getByText("No projects")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add to Growth" })).toBeInTheDocument();
+  });
+
+  it("hides a folder whose projects the settings hide", () => {
+    provideFolders([GROWTH], { p2: "f1" });
+    renderSection([project("p1", "Desktop")], {}, []);
+    expect(screen.queryByRole("button", { name: "Growth" })).toBeNull();
+  });
+
+  it("files a project dropped on a folder", () => {
+    provideFolders([GROWTH]);
+    renderSection(PROJECTS, {}, []);
+    act(() => dnd.onDragEnd?.({ active: { id: "p1" }, over: { id: "folder-drop:f1" } } as DragEndEvent));
+    expect(moveProject).toHaveBeenCalledWith("p1", "f1");
+    expect(apiMock.putIssueViewPreference).not.toHaveBeenCalled();
+  });
+
+  it("moves a project dragged out of its folder to the top level, where it was dropped", async () => {
+    useSidebarTreeStore.setState({ expanded: ["folder:f1"] });
+    provideFolders([GROWTH], { p2: "f1" });
+    renderSection(PROJECTS, {}, []);
+    act(() => dnd.onDragEnd?.({ active: { id: "p2" }, over: { id: "p3" } } as DragEndEvent));
+    expect(moveProject).toHaveBeenCalledWith("p2", null);
+    await waitFor(() => expect(apiMock.putIssueViewPreference).toHaveBeenCalledTimes(1));
+    const { prefs } = apiMock.putIssueViewPreference.mock.calls[0]![0];
+    expect(prefs.order).toEqual([NO_PROJECT_ORDER_ID, "f1", "p1", "p2", "p3"]);
+  });
+
+  it("files nothing while filing is unavailable, but still lets projects out", () => {
+    useSidebarTreeStore.setState({ expanded: ["folder:f1"] });
+    provideFolders([GROWTH], { p2: "f1" }, false);
+    renderSection(PROJECTS, {}, []);
+    expect(screen.queryByRole("button", { name: "Add to Growth" })).toBeNull();
+    act(() => dnd.onDragEnd?.({ active: { id: "p1" }, over: { id: "folder-drop:f1" } } as DragEndEvent));
+    act(() => dnd.onDragEnd?.({ active: { id: "p3" }, over: { id: "p2" } } as DragEndEvent));
+    expect(moveProject).not.toHaveBeenCalled();
+    act(() => dnd.onDragEnd?.({ active: { id: "p2" }, over: { id: "p3" } } as DragEndEvent));
+    expect(moveProject).toHaveBeenCalledWith("p2", null);
+  });
+
+  it("nests subfolders under their folder, before its projects", () => {
+    useSidebarTreeStore.setState({ expanded: ["folder:f1", "folder:f2"] });
+    provideFolders([ADS, GROWTH], { p1: "f2", p2: "f1" });
+    renderSection(PROJECTS, {}, []);
+    const ads = screen.getByRole("button", { name: "Ads" });
+    expect(ads.closest("ul")).toHaveAttribute("id", screen.getByRole("button", { name: "Growth" }).getAttribute("aria-controls"));
+    expect(screen.getByRole("link", { name: "Desktop" }).closest("ul")).toHaveAttribute("id", ads.getAttribute("aria-controls"));
+    expect(rowNames()).toEqual(["No project", "Desktop", "Mobile", "Web"]);
+  });
+
+  it("offers a project or a subfolder from a folder's add button", async () => {
+    provideFolders([GROWTH]);
+    renderSection(PROJECTS, {}, []);
+    fireEvent.click(screen.getByRole("button", { name: "Add to Growth" }));
+    const menu = await screen.findByRole("menu");
+    const items = Array.from(menu.querySelectorAll('[role="menuitem"]'), (el) => el.textContent?.trim());
+    expect(items).toEqual(["New project", "New subfolder"]);
+  });
+
+  it("files a project dropped on a subfolder, and sorts rows within one", async () => {
+    useSidebarTreeStore.setState({ expanded: ["folder:f1", "folder:f2"] });
+    provideFolders([GROWTH, ADS], { p1: "f2", p2: "f2" });
+    renderSection(PROJECTS, {}, []);
+    act(() => dnd.onDragEnd?.({ active: { id: "p3" }, over: { id: "folder-drop:f2" } } as DragEndEvent));
+    expect(moveProject).toHaveBeenCalledWith("p3", "f2");
+
+    act(() => dnd.onDragEnd?.({ active: { id: "p2" }, over: { id: "p1" } } as DragEndEvent));
+    await waitFor(() => expect(apiMock.putIssueViewPreference).toHaveBeenCalledTimes(1));
+    const { prefs } = apiMock.putIssueViewPreference.mock.calls[0]![0];
+    expect(prefs.order).toEqual([NO_PROJECT_ORDER_ID, "f1", "f2", "p2", "p1", "p3"]);
+  });
+
+  it("adds the extension's items to the section's add menu", async () => {
+    provideFolders([]);
+    renderSection();
+    fireEvent.click(screen.getByRole("button", { name: "New project" }));
+    const menu = await screen.findByRole("menu");
+    const items = Array.from(menu.querySelectorAll('[role="menuitem"]'), (el) => el.textContent?.trim());
+    expect(items).toEqual(["New project", "New folder"]);
+  });
+
+  it("opens a new project straight from the add button without folders", () => {
+    renderSection();
+    fireEvent.click(screen.getByRole("button", { name: "New project" }));
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 
   // dnd-kit stops the release's click at the document without cancelling
@@ -234,8 +371,9 @@ describe("ProjectsSection", () => {
       "New issue in this project",
       "Rename",
       "Open in new tab",
-      "Pin to sidebar",
+      "Pin",
       "Copy link",
+      "Copy link with title",
       "Archive",
     ]);
 
@@ -254,8 +392,14 @@ describe("ProjectsSection", () => {
   });
 
   it("counts the open issues outside every project", () => {
-    renderSection();
+    renderSection(PROJECTS, { showCount: true });
     expect(screen.getByRole("button", { name: "No project" }).parentElement).toHaveTextContent("7");
+  });
+
+  it("shows no counts by default", () => {
+    renderSection();
+    expect(screen.queryByText("3")).toBeNull();
+    expect(screen.getByRole("button", { name: "No project" }).parentElement).not.toHaveTextContent("7");
   });
 
   it("creates an issue without a project from the No project row", () => {
@@ -291,4 +435,90 @@ describe("ProjectsSection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Projects" }));
     expect(useSidebarTreeStore.getState().projectsCollapsed).toBe(true);
   });
+});
+
+describe("work-tree useIssueInTree", () => {
+const WS = "ws-1";
+const SOURCE = "project:p-1";
+const LIST_KEY = [...issueKeys.sidebarAll(WS), SOURCE, {}, 25];
+
+function issue(id: string, identifier: string): Issue {
+  return { id, identifier } as Issue;
+}
+
+function list(...issues: Issue[]): ListIssuesResponse {
+  return { issues, total: issues.length } as ListIssuesResponse;
+}
+
+/** A mounted observer on `queryKey`, as a rendered list or detail would hold. */
+function observe(qc: QueryClient, queryKey: readonly unknown[]) {
+  return new QueryObserver(qc, { queryKey, enabled: false }).subscribe(() => {});
+}
+
+function setup(ref: string) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+  );
+  const hook = renderHook(() => useIssueInTree(WS, ref), { wrapper });
+  return { qc, hook };
+}
+
+beforeEach(() => {
+  useSidebarKeptStore.setState({ held: {} });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("useIssueInTree", () => {
+  it("finds the issue once an expanded row's list holds it", () => {
+    const { qc, hook } = setup("MUL-1");
+    expect(hook.result.current.issueId).toBeNull();
+
+    act(() => {
+      observe(qc, LIST_KEY);
+      qc.setQueryData(LIST_KEY, list(issue("i-1", "MUL-1")));
+    });
+
+    expect(hook.result.current).toEqual({ issueId: "i-1", sources: [SOURCE] });
+  });
+
+  it("finds an issue a shown list keeps after its query dropped it", () => {
+    const { qc, hook } = setup("i-1");
+    act(() => {
+      observe(qc, LIST_KEY);
+      qc.setQueryData(LIST_KEY, list());
+      useSidebarKeptStore.setState({ held: { [SOURCE]: { id: "i-1", index: 0 } } });
+    });
+    expect(hook.result.current.issueId).toBeNull();
+
+    // The kept issue's detail arriving is what lets the answer match it.
+    act(() => {
+      qc.setQueryData(issueKeys.detail(WS, "i-1"), issue("i-1", "MUL-1"));
+    });
+
+    expect(hook.result.current).toEqual({ issueId: "i-1", sources: [SOURCE] });
+  });
+
+  // MUL-9375: opening an issue mounts hundreds of observers on unrelated
+  // queries, and a rescan of the whole cache for each blocked the main thread.
+  it("does not rescan the cache for queries the answer does not read", () => {
+    const { qc } = setup("MUL-1");
+    const findAll = vi.spyOn(qc.getQueryCache(), "findAll");
+
+    act(() => {
+      for (let i = 0; i < 20; i += 1) {
+        observe(qc, ["comments", WS, `c-${i}`]);
+        qc.setQueryData(["comments", WS, `c-${i}`], { n: i });
+      }
+      // A detail no list keeps.
+      observe(qc, issueKeys.detail(WS, "i-2"));
+      qc.setQueryData(issueKeys.detail(WS, "i-2"), issue("i-2", "MUL-2"));
+    });
+
+    expect(findAll).not.toHaveBeenCalled();
+  });
+});
 });

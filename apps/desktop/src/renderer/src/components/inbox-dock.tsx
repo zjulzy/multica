@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { prefersReducedMotion } from "@multica/core/appearance";
 import { InboxSurface, type InboxSurfaceController } from "@multica/views/inbox";
 import {
   ResizableHandle,
@@ -9,7 +10,7 @@ import {
 } from "@multica/ui/components/ui/resizable";
 import { useDesktopPrefsStore } from "@/stores/desktop-prefs-store";
 import { useT } from "@multica/views/i18n";
-import { Bot, GitCompareArrows } from "lucide-react";
+import { Bot, GitPullRequest } from "@multica/ui/icons";
 import { P4Dock } from "./p4-dock";
 import { AgentDock } from "./agent-dock";
 import { ChatDockVisibilityProvider } from "@multica/views/chat";
@@ -299,7 +300,7 @@ export function DesktopInboxDockLayout({
     resizeGestureRef.current = null;
     clearTimeout(resizeEndTimer.current);
     clearTimeout(animationTimer.current);
-    if (motionEnabled && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+    if (motionEnabled && !prefersReducedMotion()) {
       const currentTransform = animatingRef.current && inboxContentRef.current
         ? window.getComputedStyle(inboxContentRef.current).transform
         : "";
@@ -367,7 +368,7 @@ export function DesktopInboxDockLayout({
           }} className={dockTabClassName(inboxDockOpen && effectiveTab === "agents")}><Bot aria-hidden className="size-4" /><span className="text-body font-semibold">{t(($) => $.dock.title)}</span></button><ChatDockTab workspaceId={workspaceId} selected={inboxDockOpen && effectiveTab === "chat"} visible={chatVisible && !chatLocation?.validateSession} onClick={() => {
             if (inboxDockOpen && effectiveTab === "chat") toggleDock();
             else { setActiveTab("chat"); if (!inboxDockOpen) toggleDock(); }
-          }} /><button type="button" aria-expanded={inboxDockOpen && effectiveTab === "p4"} onClick={() => { if (inboxDockOpen && effectiveTab === "p4") toggleDock(); else { setActiveTab("p4"); if (!inboxDockOpen) toggleDock(); } }} className={dockTabClassName(inboxDockOpen && effectiveTab === "p4")}><GitCompareArrows aria-hidden className="size-4" /><span className="text-body font-semibold">P4</span></button></>}
+          }} /><button type="button" aria-expanded={inboxDockOpen && effectiveTab === "p4"} onClick={() => { if (inboxDockOpen && effectiveTab === "p4") toggleDock(); else { setActiveTab("p4"); if (!inboxDockOpen) toggleDock(); } }} className={dockTabClassName(inboxDockOpen && effectiveTab === "p4")}><GitPullRequest aria-hidden className="size-4" /><span className="text-body font-semibold">P4</span></button></>}
           onToggle={() => {
             if (inboxDockOpen && effectiveTab !== "inbox") { setActiveTab("inbox"); return; }
             toggleDock();

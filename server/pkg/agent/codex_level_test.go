@@ -27,12 +27,12 @@ func TestCodexMonitorPatchFailure(t *testing.T) {
 func TestCodexMonitorProgress(t *testing.T) {
 	c, _, _ := newTestCodexClient(t)
 	var progress []string
-	c.onMonitorActivity = func(id string, waiting bool) {
+	c.attachTurnHooks(codexTurnHooks{onMonitorActivity: func(id string, waiting bool) {
 		if waiting {
 			id += "+"
 		}
 		progress = append(progress, id)
-	}
+	}})
 	var result Message
 	c.onMessage = func(m Message) { result = m }
 	c.handleItemNotification("item/reasoning/summaryTextDelta", nil)
@@ -40,6 +40,9 @@ func TestCodexMonitorProgress(t *testing.T) {
 	c.handleItemNotification("item/started", wait)
 	c.handleItemNotification("item/completed", wait)
 	c.handleItemNotification("item/completed", map[string]any{"item": map[string]any{"type": "mcpToolCall", "id": "a", "status": "completed"}})
+	c.handleItemNotification("item/started", map[string]any{"item": map[string]any{"type": "userMessage"}})
+	c.detachTurnHooks()
+	c.handleItemNotification("item/started", wait)
 	if len(progress) != 4 || progress[0] != "" || progress[1] != "w+" || progress[2] != "w" || !result.SummaryOnly {
 		t.Fatalf("progress=%v message=%+v", progress, result)
 	}
@@ -161,5 +164,34 @@ func TestCodexTurnLevel(t *testing.T) {
 			applyCodexReasoningEffort(turn, c.turnLevel)
 			assertCodexTurnEffort(t, "turn/start", turn, tc.wantOverride)
 		})
+	}
+}
+
+func TestCodexWarmFingerprintTracksPendingEffort(t *testing.T) {
+	b := &codexBackend{}
+	if b.warmFingerprint("codex", Command{}, nil, ExecOptions{PendingCodexLevel: "high"}) == b.warmFingerprint("codex", Command{}, nil, ExecOptions{}) {
+		t.Fatal("a turn inheriting local settings would reuse a thread with an effort override")
+	}
+}
+
+func TestCodexWarmTurnLevel(t *testing.T) {
+	c, fs, _ := newTestCodexClient(t)
+	wait := drainRPCScript(t, c, fs, []rpcResponse{
+		{method: "thread/start", result: json.RawMessage(`{"thread":{"id":"thr"},"model":"active","reasoningEffort":"low"}`)},
+		{method: "model/list", result: json.RawMessage(`{"data":[{"model":"active","supportedReasoningEfforts":[{"reasoningEffort":"high"}]}]}`)},
+	})
+	defer wait()
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	if _, _, err := c.startOrResumeThread(ctx, ExecOptions{PendingCodexLevel: "high"}, slog.Default()); err != nil {
+		t.Fatal(err)
+	}
+	if c.turnLevel != "high" {
+		t.Fatalf("initial turn level = %q", c.turnLevel)
+	}
+	var model, actual string
+	opts := ExecOptions{OnCodexLevel: func(m, l string, applied bool) { model, actual = m, l }}
+	if level := c.resolveTurnLevel(ctx, opts, nil); level != "" || model != "active" || actual != "low" {
+		t.Fatalf("warm turn got override %q model %q confirmed effort %q", level, model, actual)
 	}
 }

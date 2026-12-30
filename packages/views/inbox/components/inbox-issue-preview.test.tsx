@@ -8,23 +8,40 @@ vi.mock("@tanstack/react-query", async (importOriginal) => ({ ...(await importOr
 vi.mock("@multica/core/auth", () => ({ useAuthStore: (select: (state: any) => unknown) => select({ user: { id: "user" } }) }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
 vi.mock("@multica/core/workspace/actor-directory", () => ({ ActorDirectoryBoundary: ({ children }: any) => <>{children}</> }));
-vi.mock("@multica/core/paths", () => ({ useWorkspacePaths: () => ({ issueDetail: (id: string) => `/team/issues/${id}` }) }));
+vi.mock("@multica/core/paths", () => ({ issueRouteRef: (issue: { identifier: string }) => issue.identifier, useWorkspacePaths: () => ({ issueDetail: (id: string) => `/team/issues/${id}` }) }));
 vi.mock("../../navigation", () => ({ useNavigation: () => ({ push: env.navigate }) }));
-vi.mock("../../issues/hooks/use-issue-timeline", () => ({ useIssueTimeline: () => ({ timeline: env.entries, loading: env.loading, isError: env.error, refetch: vi.fn(), submitReply: env.submitReply, submitComment: env.submitComment }) }));
+vi.mock("../../issues/hooks/use-issue-timeline", () => ({ useIssueTimeline: () => ({ timeline: env.entries, loading: env.loading, error: env.error ? new Error("load failed") : null, refetch: vi.fn(), submitReply: env.submitReply, submitComment: env.submitComment }) }));
 vi.mock("../../issues/actions/use-issue-actions", () => ({ useIssueActions: () => ({ updateField: env.update }) }));
 vi.mock("../../issues/components/pickers", () => ({ StatusPicker: ({ onUpdate }: any) => <button onClick={() => onUpdate({ status: "done" })}>Change status</button>, AssigneePicker: ({ onUpdate }: any) => <button onClick={() => onUpdate({ assignee_id: "member" })}>Change assignee</button>, PriorityPicker: () => <span>Priority picker</span>, LabelPicker: () => <span>Label picker</span>, DueDatePicker: () => <span>Due date picker</span> }));
 vi.mock("../../projects/components/issue-project-picker", () => ({ IssueProjectPicker: () => <span>Project picker</span> }));
-vi.mock("../../issues/components/reply-input", () => ({ ReplyInput: ({ onSubmit }: any) => <button onClick={() => onSubmit("reply text")}>Send reply</button> }));
+vi.mock("../../issues/components/reply-input", () => ({ ReplyInput: ({ onSubmit }: any) => <><textarea aria-label="Draft" /><button onClick={() => onSubmit("reply text")}>Send reply</button></> }));
 vi.mock("../../issues/components/comment-input", () => ({ CommentInput: ({ onSubmit }: any) => <button onClick={() => onSubmit("new text")}>Send comment</button> }));
 vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
 vi.mock("../../editor", () => ({ ReadonlyContent: ({ content }: any) => <span>{content}</span>, AttachmentDownloadProvider: ({ children }: any) => <>{children}</> }));
-import { InboxIssuePreview, LightweightInboxProvider } from "./inbox-issue-preview";
+import { InboxIssueContent, InboxIssuePreview, LightweightInboxProvider } from "./inbox-issue-preview";
 
 function comment(id: string, parent: string | null) { return { type: "comment", id, parent_id: parent, actor_type: "member", actor_id: "user", actor_name: "Ada", created_at: "2026-01-01", content: id }; }
 beforeEach(() => { env.entries = []; env.submitReply.mockReset().mockResolvedValue("new"); env.submitComment.mockReset().mockResolvedValue("new"); env.update.mockReset(); env.navigate.mockReset(); env.error = false; env.loading = false; });
 afterEach(cleanup);
 
 describe("lightweight inbox issue preview", () => {
+  it("leaves app approvals in the full issue detail", () => {
+    renderWithI18n(
+      <LightweightInboxProvider value={{ enabled: true, replyLimit: 3 }}>
+        <InboxIssueContent issueId="issue-1" highlightAppRequestId="request-1">Approval card</InboxIssueContent>
+      </LightweightInboxProvider>,
+    );
+    expect(screen.getByText("Approval card")).toBeTruthy();
+  });
+
+  it("does not carry an unsent reply into another thread of the same issue", () => {
+    env.entries = [comment("first", null), comment("second", null)];
+    const { rerender } = renderWithI18n(<InboxIssuePreview issueId="issue-1" highlightCommentId="first" />);
+    fireEvent.change(screen.getByLabelText("Draft"), { target: { value: "for first" } });
+    rerender(<InboxIssuePreview issueId="issue-1" highlightCommentId="second" />);
+    expect((screen.getByLabelText("Draft") as HTMLTextAreaElement).value).toBe("");
+  });
+
   it("uses the configured reply count", () => {
     env.entries = [comment("root", null), ...Array.from({ length: 8 }, (_, i) => comment(`reply-${i}`, "root"))];
     renderWithI18n(<LightweightInboxProvider value={{ enabled: true, replyLimit: 3 }}><InboxIssuePreview issueId="issue-1" /></LightweightInboxProvider>);

@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // Wrapper around `electron-builder` that keeps the Desktop version in
 // lockstep with the CLI. Both are derived from `git describe --tags
 // --match 'v[0-9]*' --always --dirty` — the same source GoReleaser reads
@@ -27,7 +26,7 @@
 // real `git describe` invocation against a throwaway repo.
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { realpathSync, rmSync } from "node:fs";
+import { realpathSync, rmSync, statSync } from "node:fs";
 import { delimiter, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -444,6 +443,17 @@ function main() {
         cwd: desktopRoot,
       },
     );
+
+    const binary = target.platform === "win" ? "multica.exe" : "multica";
+    const stagedCli = resolve(desktopRoot, "resources", "bin", binary);
+    const artifact = statSync(stagedCli, { throwIfNoEntry: false });
+    if (!artifact?.isFile() || artifact.size === 0) {
+      console.error(
+        `[package] Packaging ${formatTarget(target)} requires a bundled CLI at ${stagedCli}. ` +
+          "Install Go or provide a prebuilt CLI for the target.",
+      );
+      process.exit(1);
+    }
 
     console.log(`[package] bundling voice engine → ${formatTarget(target)}`);
     execFileSync(

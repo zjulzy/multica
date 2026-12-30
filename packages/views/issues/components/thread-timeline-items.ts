@@ -1,6 +1,6 @@
 import type { TimelineEntry } from "@multica/core/types";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
-import { orderThreadWithRuns, type CommentRun, type ThreadRunSlot } from "./comment-runs";
+import { orderVisibleThreadRows, type CommentRun, type ThreadRunSlot } from "./comment-runs";
 import { deriveThreadResolution } from "./thread-utils";
 
 export type ThreadTimelineItem =
@@ -20,9 +20,7 @@ export function projectThreadItems(root: TimelineEntry, replies: TimelineEntry[]
   } else if (resolutionId && resolutionExpanded) {
     result.push({ kind: "thread-resolution-bar", id: root.id, root });
   }
-  const visibleReplies = folded ? replies.filter((reply) => reply.id === resolutionId) : replies;
-  const visibleRuns = folded ? runs.filter((run) => !run.hasReply && (run.anchorCommentId === root.id || run.anchorCommentId === resolutionId)) : runs;
-  const rows = orderThreadWithRuns(root, visibleReplies, visibleRuns);
+  const rows = orderVisibleThreadRows(root, replies, runs, folded ? resolutionId : null);
   const last = [...rows].reverse().find((row) => {
     const reply = "run" in row ? row.reply : row;
     return reply && !isDeletedComment(reply);

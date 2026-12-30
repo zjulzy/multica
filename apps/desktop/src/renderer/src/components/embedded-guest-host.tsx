@@ -31,7 +31,7 @@ function InboxCacheTarget({ props, eligible, register }: { props: CachedInboxOut
   const latest = useRef(props); latest.current = props;
   useLayoutEffect(() => {
     if (!eligible || !props.active || !element.current) return;
-    const target: InboxTarget = { element: element.current, props: { ...props, onDone: () => latest.current.onDone(), onDelete: () => latest.current.onDelete() } };
+    const target: InboxTarget = { element: element.current, props: { ...latest.current, onDone: () => latest.current.onDone(), onDelete: () => latest.current.onDelete() } };
     register(props.source, target);
     return () => register(props.source, null);
   }, [eligible, props.active, props.interactive, props.issueId, props.workspaceId, props.source, props.highlightCommentId, props.highlightRequestToken, register]);
@@ -50,7 +50,7 @@ function PinWatch({ workspaceId, userId, guests, remove }: { workspaceId: string
   return null;
 }
 
-/** Dev-only webview experiment; production never mounts this host. */
+/** Hosts frozen pinned issues in packaged builds and opt-in development builds. */
 export function EmbeddedGuestHost({ children, headerTarget = null }: { children: ReactNode; headerTarget?: HTMLElement | null }) {
   const { t } = useT("common");
   const queryClient = useQueryClient();
@@ -58,23 +58,29 @@ export function EmbeddedGuestHost({ children, headerTarget = null }: { children:
   const userId = useAuthStore((state) => state.user?.id ?? "");
   const slug = useSyncExternalStore(subscribeWorkspace, getCurrentSlug, getCurrentSlug);
   const path = useRenderedRouteStore((state) => state.pathname);
-  const mainRoute = parsePinnedIssueRoute(path);
+  const pathname = (path ?? "").split(/[?#]/)[0];
+  const mainRoute = useMemo(() => parsePinnedIssueRoute(pathname), [pathname]);
   const [inboxTargets, setInboxTargets] = useState<{ page: InboxTarget | null; dock: InboxTarget | null }>({ page: null, dock: null });
   const inboxTarget = !mainRoute ? inboxTargets.page ?? inboxTargets.dock : null;
   const extraTarget = mainRoute ? inboxTargets.dock ?? inboxTargets.page : inboxTargets.page && inboxTargets.dock ? inboxTargets.dock : null;
   const inboxTargetRef = useRef(inboxTarget); inboxTargetRef.current = inboxTarget;
   const extraTargetRef = useRef(extraTarget); extraTargetRef.current = extraTarget;
-  const route = mainRoute ?? (inboxTarget && slug ? { slug, issue: inboxTarget.props.issueId } : null);
+  const routeSlug = mainRoute?.slug ?? (inboxTarget ? slug : null);
+  const routeIssue = mainRoute?.issue ?? inboxTarget?.props.issueId;
   const effectivePath = mainRoute ? path : inboxTarget && slug ? `/${encodeURIComponent(slug)}/issues/${encodeURIComponent(inboxTarget.props.issueId)}` : path;
   const navigation = useNavigation();
   const { data: workspaces } = useQuery(workspaceListOptions());
   const workspace = workspaces?.find((item) => item.slug === slug);
   const workspaceId = workspace?.id ?? "";
-  const ready = !!slug && (!route || route.slug === slug);
-  const issue = useCanonicalIssue(enabled && ready ? workspaceId : "", route?.issue ?? "");
+  const ready = !!slug && (!routeSlug || routeSlug === slug);
+  const issue = useCanonicalIssue(enabled && ready ? workspaceId : "", routeIssue ?? "");
   const { data: pins } = useQuery({ ...pinListOptions(workspaceId, userId), enabled: enabled && ready && !!workspaceId && !!userId });
   const pinnedIds = useMemo(() => new Set((pins ?? []).filter((pin) => pin.item_type === "issue").map((pin) => pin.item_id)), [pins]);
-  const wanted = enabled && ready && !!route && !!issue.canonicalId && pinnedIds.has(issue.canonicalId) && !!userId && !!workspaceId
+  // A frozen guest retains its own URL. Let the ordinary detail handle anchor
+  // changes, including a second link to the same issue. The active tab may be
+  // one navigation ahead of the committed route during a transition.
+  const anchored = !!mainRoute && navigation.pathname === pathname && !!navigation.hash;
+  const wanted = enabled && ready && !anchored && !!routeSlug && !!issue.canonicalId && pinnedIds.has(issue.canonicalId) && !!userId && !!workspaceId
     ? frozenIssueKey({ userId, workspaceId, issueId: issue.canonicalId }) : null;
   const inboxBaseKey = enabled && extraTarget && extraTarget.props.active && extraTarget.props.workspaceId === workspaceId && pinnedIds.has(extraTarget.props.issueId) && userId && workspaceId
     ? frozenIssueKey({ userId, workspaceId, issueId: extraTarget.props.issueId }) : null;
@@ -94,7 +100,7 @@ export function EmbeddedGuestHost({ children, headerTarget = null }: { children:
   const [inboxBounds, setInboxBounds] = useState<CSSProperties>({ inset: 0, width: "100%", height: "100%" });
   useLayoutEffect(() => {
     const host = hostElement.current;
-    const target = !mainRoute && inboxTarget ? inboxTarget.element : host?.querySelector<HTMLElement>('[data-testid="dock-main-content"]');
+    const target = inboxTarget?.element ?? host?.querySelector<HTMLElement>('[data-testid="dock-main-content"]');
     if (!host || !target || typeof ResizeObserver === "undefined") return;
     return observeSurfaceBounds(host, target, (next) => setMainBounds((old) => old.left === next.left && old.top === next.top && old.width === next.width && old.height === next.height && old.clipPath === next.clipPath ? old : next));
   }, [workspaceId, mainRoute?.issue, inboxTarget?.element]);
@@ -110,7 +116,7 @@ export function EmbeddedGuestHost({ children, headerTarget = null }: { children:
   const attempts = useRef(new Map<string, number>());
   const failed = useRef(new Set<string>());
   const previousWanted = useRef(wanted);
-  if (wanted && previousWanted.current && previousWanted.current !== wanted) failed.current.clear();
+  if (wanted && previousWanted.current && previousWanted.current !== wanted) failed.current = new Set();
   if (wanted) previousWanted.current = wanted;
   const wantedRef = useRef(wanted); wantedRef.current = wanted;
   const secondaryWantedRef = useRef(secondaryWanted); secondaryWantedRef.current = secondaryWanted;
@@ -123,7 +129,7 @@ export function EmbeddedGuestHost({ children, headerTarget = null }: { children:
     };
     window.addEventListener("multica:append-issue-comment", handle);
     return () => window.removeEventListener("multica:append-issue-comment", handle);
-  }, [selected?.token, selected?.issueId, visible]);
+  }, [selected, visible]);
   const shellHeader = !!mainRoute && !!headerTarget && !!issue.issue && issue.canonicalId === selected?.issueId;
   const sidebarShortcut = useShortcut("toggleRightSidebar");
   const secondary = guests.find((guest) => guest.key === secondaryWanted);
@@ -137,8 +143,8 @@ export function EmbeddedGuestHost({ children, headerTarget = null }: { children:
     };
     document.addEventListener("keydown", handle);
     return () => document.removeEventListener("keydown", handle);
-  }, [shellHeader, selected?.token, visible, wanted, sidebarShortcut]);
-  useEffect(() => { console.info("[embedded-guest-state]", JSON.stringify({ wanted: !!wanted, selected: !!selected, ready: !!selected?.ready, visible: !!visible, guests: guests.length, pins: pinnedIds.size })); }, [wanted, selected?.ready, visible, guests.length, pinnedIds.size]);
+  }, [shellHeader, selected, visible, wanted, sidebarShortcut]);
+  useEffect(() => { console.info("[embedded-guest-state]", JSON.stringify({ wanted: !!wanted, selected: !!selected, ready: !!selected?.ready, visible: !!visible, guests: guests.length, pins: pinnedIds.size })); }, [wanted, selected, visible, guests.length, pinnedIds.size]);
   // A pinned issue starts in its guest: mounting the ordinary detail as well
   // would render the same long timeline twice before the first switch.
   const snapshot = { enabled: !!mainRoute && !!wanted && !failed.current.has(wanted), workspaceId, pinnedIds };
@@ -157,9 +163,17 @@ export function EmbeddedGuestHost({ children, headerTarget = null }: { children:
     return flush;
   }, []);
   const registerInbox = useMemo(() => (source: "page" | "dock", target: InboxTarget | null) => setInboxTargets((old) => old[source] === target ? old : { ...old, [source]: target }), []);
-  const renderInbox = useMemo(() => (props: CachedInboxOutletProps) => <InboxCacheTarget props={props}
-    eligible={import.meta.env.VITE_INBOX_CACHE_EXPERIMENT === "1" && props.cacheAllowed !== false && enabled && !!userId && !!workspaceId && props.workspaceId === workspaceId && pinnedIds.has(props.issueId) && !failed.current.has(frozenIssueKey({ userId, workspaceId, issueId: props.issueId })) && !failed.current.has(`${frozenIssueKey({ userId, workspaceId, issueId: props.issueId })}::${props.source}`)} register={registerInbox} />,
-    [enabled, mainRoute?.issue, userId, workspaceId, pinnedIds, registerInbox, retry]);
+  // A failed guest changes the outlet renderer so React replaces it with the
+  // ordinary issue view even when the same pin remains selected.
+  const failedKeys = failed.current;
+  const renderInbox = useMemo(() => function RenderInbox(props: CachedInboxOutletProps) {
+    const eligible = import.meta.env.VITE_INBOX_CACHE_EXPERIMENT === "1" &&
+      props.cacheAllowed !== false && enabled && !!userId && !!workspaceId &&
+      props.workspaceId === workspaceId && pinnedIds.has(props.issueId);
+    const key = eligible ? frozenIssueKey({ userId, workspaceId, issueId: props.issueId }) : null;
+    const available = !!key && !failedKeys.has(key) && !failedKeys.has(key + "::" + props.source);
+    return <InboxCacheTarget props={props} eligible={available} register={registerInbox} />;
+  }, [enabled, failedKeys, userId, workspaceId, pinnedIds, registerInbox]);
   const remove = useMemo(() => (tokens: string[]) => {
     const set = new Set(tokens);
     for (const token of set) void window.desktopAPI.removeEmbeddedGuest(token);
@@ -189,7 +203,7 @@ export function EmbeddedGuestHost({ children, headerTarget = null }: { children:
       if (navigation.canGoBack?.()) navigation.back();
       else navigation.replace(paths.workspace(mainRoute.slug).issues());
     }
-  }), [queryClient, workspaceId, userId, remove, flushDirtyGuest, navigation, mainRoute?.slug, mainRoute?.issue]);
+  }), [queryClient, workspaceId, userId, remove, flushDirtyGuest, navigation, mainRoute]);
 
   useEffect(() => {
     alive.current = true;
@@ -257,7 +271,7 @@ export function EmbeddedGuestHost({ children, headerTarget = null }: { children:
     const key = wanted;
     const timeout = window.setTimeout(() => {
       if (wantedRef.current !== key) return;
-      failed.current.add(key);
+      failed.current = new Set(failed.current).add(key);
       const guest = guestsRef.current.find((item) => item.key === key);
       if (guest) remove([guest.token]);
       setRetry((value) => value + 1);
@@ -265,13 +279,13 @@ export function EmbeddedGuestHost({ children, headerTarget = null }: { children:
     return () => clearTimeout(timeout);
   }, [wanted, selected?.ready, remove]);
   useEffect(() => {
-    if (!wanted || !route || !issue.canonicalId || !effectivePath || selected || preparing.current.has(wanted) || failed.current.has(wanted)) return;
+    if (!wanted || !routeSlug || !issue.canonicalId || !effectivePath || selected || preparing.current.has(wanted) || failed.current.has(wanted)) return;
     const key = wanted, issueId = issue.canonicalId;
     preparing.current.add(key);
-    const guestPath = embeddedCanonicalIssuePath(effectivePath, route.slug, issueId);
+    const guestPath = embeddedCanonicalIssuePath(effectivePath, routeSlug, issueId);
     const request = { userId, workspaceId, issueId, path: guestPath, title: issue.issue?.title ?? "Issue" };
     const warmed = poolRef.current;
-    const useWarmed = warmed?.ready && warmed.userId === userId && warmed.workspaceId === workspaceId && warmed.slug === route.slug && !!window.desktopAPI.assignEmbeddedPool && !poolClaim.current;
+    const useWarmed = warmed?.ready && warmed.userId === userId && warmed.workspaceId === workspaceId && warmed.slug === routeSlug && !!window.desktopAPI.assignEmbeddedPool && !poolClaim.current;
     if (useWarmed) poolClaim.current = warmed.token;
     const obtain = useWarmed
       ? window.desktopAPI.assignEmbeddedPool(warmed.token, request).then((ok) => {
@@ -284,7 +298,7 @@ export function EmbeddedGuestHost({ children, headerTarget = null }: { children:
       if (!prepared) {
         const count = (attempts.current.get(key) ?? 0) + 1; attempts.current.set(key, count);
         if (count < 5 && wantedRef.current === key) window.setTimeout(() => setRetry((value) => value + 1), 500);
-        else if (wantedRef.current === key) { failed.current.add(key); setRetry((value) => value + 1); }
+        else if (wantedRef.current === key) { failed.current = new Set(failed.current).add(key); setRetry((value) => value + 1); }
         return;
       }
       attempts.current.delete(key);
@@ -292,8 +306,8 @@ export function EmbeddedGuestHost({ children, headerTarget = null }: { children:
       const alreadyReady = earlyReady.current.delete(prepared.token);
       setGuests((old) => old.some((guest) => guest.key === key) ? old : [...old, { ...prepared, workspaceId, issueId, userId, ready: alreadyReady }]);
       setPool((old) => old?.token === prepared.token ? null : old);
-    }).catch(() => { preparing.current.delete(key); if (useWarmed) { setPool((old) => old?.token === warmed.token ? null : old); void window.desktopAPI.removeEmbeddedGuest(warmed.token); } if (wantedRef.current === key) { failed.current.add(key); setRetry((value) => value + 1); } }).finally(() => { if (useWarmed && poolClaim.current === warmed.token) poolClaim.current = null; });
-  }, [wanted, route?.issue, issue.canonicalId, issue.issue?.title, effectivePath, selected, userId, workspaceId, retry]);
+    }).catch(() => { preparing.current.delete(key); if (useWarmed) { setPool((old) => old?.token === warmed.token ? null : old); void window.desktopAPI.removeEmbeddedGuest(warmed.token); } if (wantedRef.current === key) { failed.current = new Set(failed.current).add(key); setRetry((value) => value + 1); } }).finally(() => { if (useWarmed && poolClaim.current === warmed.token) poolClaim.current = null; });
+  }, [wanted, routeSlug, issue.canonicalId, issue.issue?.title, effectivePath, selected, userId, workspaceId, retry]);
   useEffect(() => {
     if (!secondaryWanted || !extraTarget || !slug || secondary || preparing.current.has(secondaryWanted) || failed.current.has(secondaryWanted)) return;
     const key = secondaryWanted, issueId = extraTarget.props.issueId;
@@ -308,19 +322,19 @@ export function EmbeddedGuestHost({ children, headerTarget = null }: { children:
     }) : window.desktopAPI.prepareEmbeddedGuest(request);
     void obtain.then((prepared) => {
       preparing.current.delete(key);
-      if (!prepared) { failed.current.add(key); setRetry((value) => value + 1); return; }
+      if (!prepared) { failed.current = new Set(failed.current).add(key); setRetry((value) => value + 1); return; }
       if (!alive.current || secondaryWantedRef.current !== key || failed.current.has(key)) { void window.desktopAPI.removeEmbeddedGuest(prepared.token); setPool((old) => old?.token === prepared.token ? null : old); return; }
       const alreadyReady = earlyReady.current.delete(prepared.token);
       setGuests((old) => old.some((item) => item.key === key) ? old : [...old, { ...prepared, key, workspaceId, issueId, userId, ready: alreadyReady }]);
       setPool((old) => old?.token === prepared.token ? null : old);
-    }).catch(() => { preparing.current.delete(key); if (useWarmed) { setPool((old) => old?.token === warmed.token ? null : old); void window.desktopAPI.removeEmbeddedGuest(warmed.token); } failed.current.add(key); setRetry((value) => value + 1); }).finally(() => { if (useWarmed && poolClaim.current === warmed.token) poolClaim.current = null; });
-  }, [secondaryWanted, extraTarget?.props.issueId, slug, secondary, userId, workspaceId, retry]);
+    }).catch(() => { preparing.current.delete(key); if (useWarmed) { setPool((old) => old?.token === warmed.token ? null : old); void window.desktopAPI.removeEmbeddedGuest(warmed.token); } failed.current = new Set(failed.current).add(key); setRetry((value) => value + 1); }).finally(() => { if (useWarmed && poolClaim.current === warmed.token) poolClaim.current = null; });
+  }, [secondaryWanted, extraTarget, slug, secondary, userId, workspaceId, retry]);
   useEffect(() => {
     if (!secondaryWanted || secondary?.ready || failed.current.has(secondaryWanted)) return;
     const key = secondaryWanted;
     const timer = window.setTimeout(() => {
       if (secondaryWantedRef.current !== key) return;
-      failed.current.add(key);
+      failed.current = new Set(failed.current).add(key);
       const guest = guestsRef.current.find((item) => item.key === key);
       if (guest) remove([guest.token]);
       setRetry((value) => value + 1);
@@ -334,7 +348,7 @@ export function EmbeddedGuestHost({ children, headerTarget = null }: { children:
       if (cancelled || finished || !alive.current || wantedRef.current !== wanted || secondaryWantedRef.current !== secondaryWanted) return false;
       const currentPath = useRenderedRouteStore.getState().pathname;
       const currentMain = parsePinnedIssueRoute(currentPath);
-      if (mainRoute ? currentMain?.slug !== mainRoute.slug || currentMain.issue !== mainRoute.issue : !!currentMain || (currentPath ?? "").split(/[?#]/)[0] !== (path ?? "").split(/[?#]/)[0]) return false;
+      if (mainRoute ? currentMain?.slug !== mainRoute.slug || currentMain.issue !== mainRoute.issue : !!currentMain || (currentPath ?? "").split(/[?#]/)[0] !== pathname) return false;
       if (!mainRoute && inboxTargetRef.current?.props.issueId !== inboxTarget?.props.issueId) return false;
       if (extraTargetRef.current?.props.issueId !== extraTarget?.props.issueId) return false;
       if (selected && !guestsRef.current.some((guest) => guest.key === selected.key && guest.token === selected.token)) return false;
@@ -347,7 +361,7 @@ export function EmbeddedGuestHost({ children, headerTarget = null }: { children:
       const fallback = () => {
         if (!stillCurrent()) return;
         finished = true;
-        failed.current.add(secondaryWanted);
+        failed.current = new Set(failed.current).add(secondaryWanted);
         setSecondaryVisible(null);
         if (extra) remove([extra.token]);
         setRetry((value) => value + 1);
@@ -373,7 +387,7 @@ export function EmbeddedGuestHost({ children, headerTarget = null }: { children:
     setSecondaryVisible(null);
     if (!wanted || !selected?.ready) { setVisible(null); void window.desktopAPI.hideEmbeddedGuest().catch(() => {}); return; }
     console.info("[embedded-guest] renderer-activating");
-    const fallback = () => { if (stillCurrent()) { finished = true; failed.current.add(selected.key); setVisible(null); remove([selected.token]); } };
+    const fallback = () => { if (stillCurrent()) { finished = true; failed.current = new Set(failed.current).add(selected.key); setVisible(null); remove([selected.token]); } };
     let timeout = window.setTimeout(fallback, 5000);
     void window.desktopAPI.activateEmbeddedGuest(selected.token).then(async (ok) => {
       if (!stillCurrent()) return;
@@ -388,7 +402,7 @@ export function EmbeddedGuestHost({ children, headerTarget = null }: { children:
       clearTimeout(timeout); if (stillCurrent() && ok) { finished = true; setVisible(selected.key); flushDirtyGuest(selected.token); } else if (!ok) fallback();
     }).catch(() => { clearTimeout(timeout); fallback(); });
     return () => { cancelled = true; clearTimeout(timeout); };
-  }, [wanted, selected?.token, selected?.ready, secondaryWanted, secondary?.token, secondary?.ready, remove, flushDirtyGuest, mainRoute?.slug, mainRoute?.issue, (path ?? "").split(/[?#]/)[0], inboxTarget?.props.issueId, inboxTarget?.props.highlightCommentId, inboxTarget?.props.highlightRequestToken, extraTarget?.props.issueId, extraTarget?.props.highlightCommentId, extraTarget?.props.highlightRequestToken, shellHeader]);
+  }, [wanted, selected, secondaryWanted, secondary, remove, flushDirtyGuest, mainRoute, pathname, inboxTarget?.props.issueId, inboxTarget?.props.highlightCommentId, inboxTarget?.props.highlightRequestToken, extraTarget?.props.issueId, extraTarget?.props.highlightCommentId, extraTarget?.props.highlightRequestToken, shellHeader]);
 
   const watchers = [...new Set(guests.map((guest) => `${guest.userId}\u0000${guest.workspaceId}`))];
   return <PinnedIssueCacheContext.Provider value={snapshot}><CachedInboxOutletProvider value={renderInbox}>

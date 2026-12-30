@@ -12,6 +12,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/entitlement"
+	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -47,6 +49,10 @@ type AddProjectMembersRequest struct {
 type projectAccessUpdate struct {
 	visibility string // target visibility; "" leaves it unchanged
 	addIDs     []pgtype.UUID
+	// privateAddition names how the update adds to private-project
+	// configuration ("make_private", "add_members"), or is "" when it does
+	// not. It decides whether the private_projects paid feature applies.
+	privateAddition string
 }
 
 func (u projectAccessUpdate) empty() bool { return u.visibility == "" && len(u.addIDs) == 0 }
@@ -216,6 +222,7 @@ func (h *Handler) prepareProjectAccessUpdate(w http.ResponseWriter, r *http.Requ
 				}
 			}
 			update.addIDs = ids
+			update.privateAddition = privateProjectOpMakePrivate
 		} else if !h.requireExistingProjectMembers(w, r, project, rawMemberIDs) {
 			return projectAccessUpdate{}, false
 		}
@@ -247,18 +254,59 @@ func (h *Handler) prepareProjectAccessUpdate(w http.ResponseWriter, r *http.Requ
 		}
 		update.addIDs = ids
 	}
-	if !leadChanged || !memberLead {
-		return update, true
+	if leadChanged && memberLead && !slices.Contains(update.addIDs, newLeadID) {
+		isMember, err := h.isProjectMember(r, project, newLeadID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to check project membership")
+			return projectAccessUpdate{}, false
+		}
+		if !isMember {
+			update.addIDs = append(update.addIDs, newLeadID)
+		}
 	}
-	isMember, err := h.isProjectMember(r, project, newLeadID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to check project membership")
-		return projectAccessUpdate{}, false
-	}
-	if !isMember && !slices.Contains(update.addIDs, newLeadID) {
-		update.addIDs = append(update.addIDs, newLeadID)
+	// The web app's access dialog writes back the current member list, so only
+	// someone who is not a member yet adds to the private project.
+	if len(update.addIDs) > 0 {
+		grows, err := h.projectMembersGrow(r, project, update.addIDs)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to list project members")
+			return projectAccessUpdate{}, false
+		}
+		if grows {
+			update.privateAddition = privateProjectOpAddMembers
+		}
 	}
 	return update, true
+}
+
+// Private-project operations restricted by the private_projects paid feature.
+// Everything else on a private project stays allowed under the restriction:
+// removing members, making it workspace-visible, deleting or archiving it,
+// changing the lead to an existing member, an agent or nobody, editing any
+// other field, and the workspace owner's recovery join (JoinPrivateProject),
+// which must keep a project with no members reachable.
+const (
+	privateProjectOpCreate      = "create"
+	privateProjectOpMakePrivate = "make_private"
+	privateProjectOpAddMembers  = "add_members"
+)
+
+// projectMembersGrow reports whether adding ids to project would add anyone
+// who is not a member yet.
+func (h *Handler) projectMembersGrow(r *http.Request, project db.Project, ids []pgtype.UUID) (bool, error) {
+	existing, err := h.Queries.ListProjectMemberUserIDs(r.Context(), db.ListProjectMemberUserIDsParams{
+		ProjectID:   project.ID,
+		WorkspaceID: project.WorkspaceID,
+	})
+	if err != nil {
+		return false, err
+	}
+	for _, id := range ids {
+		if !slices.Contains(existing, id) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // requireExistingProjectMembers answers 400 unless every id in member_ids is
@@ -354,6 +402,9 @@ func (h *Handler) writeProjectUpdate(w http.ResponseWriter, r *http.Request, par
 	}
 	if len(access.addIDs) > 0 {
 		h.publishProjectMembersChanged(project, parseUUIDOrInvalid(actorUserID))
+	}
+	if access.visibility == projectaccess.VisibilityPrivate {
+		h.publishProjectHiddenFromWorkspace(r, project, actorUserID)
 	}
 	return project, true
 }
@@ -492,6 +543,25 @@ func (h *Handler) AddProjectMembers(w http.ResponseWriter, r *http.Request) {
 	if !h.requireProjectAccessManager(w, r, member, project, "only workspace admins and the member who manages this project's access can add members") {
 		return
 	}
+	// Sharing the project with a guest who is not in it yet is a guest
+	// addition (MUL-9420), whatever the project's visibility.
+	guestAdmission, ok := h.requireGuestProjectAddition(w, r, project.WorkspaceID, project.ID, ids)
+	if !ok {
+		return
+	}
+	var admission featureAdmission
+	if projectVisibilityOrDefault(project.Visibility) == projectaccess.VisibilityPrivate {
+		grows, err := h.projectMembersGrow(r, project, ids)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to list project members")
+			return
+		}
+		if grows {
+			if admission, ok = h.requireFeatureAddition(w, r, project.WorkspaceID, entitlement.FeaturePrivateProjects, privateProjectOpAddMembers); !ok {
+				return
+			}
+		}
+	}
 	tx, err := h.TxStarter.Begin(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to start transaction")
@@ -520,6 +590,8 @@ func (h *Handler) AddProjectMembers(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to commit project members")
 		return
 	}
+	admission.admitted(r.Context())
+	guestAdmission.admitted(r.Context())
 	h.publishProjectMembersChanged(project, member.UserID)
 	h.ListProjectMembers(w, r)
 }
@@ -566,6 +638,9 @@ func (h *Handler) RemoveProjectMember(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("touch project search index failed", append(logger.RequestAttrs(r), "project_id", uuidToString(project.ID), "error", err)...)
 	}
 	h.publishProjectMembersChanged(project, member.UserID)
+	if projectVisibilityOrDefault(project.Visibility) == projectaccess.VisibilityPrivate {
+		h.publishProjectAccessRevoked(project, uuidToString(member.UserID), target)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -600,6 +675,35 @@ func (h *Handler) publishProjectMembersChanged(project db.Project, actorUserID p
 	h.publish(protocol.EventProjectMembersChanged, uuidToString(project.WorkspaceID), "member", uuidToString(actorUserID), map[string]any{
 		"project_id": uuidToString(project.ID),
 	})
+}
+
+// publishProjectAccessRevoked tells one member that a project is gone for them.
+func (h *Handler) publishProjectAccessRevoked(project db.Project, actorUserID string, userID pgtype.UUID) {
+	h.Bus.Publish(events.Event{
+		Type:                protocol.EventProjectAccessRevoked,
+		WorkspaceID:         uuidToString(project.WorkspaceID),
+		ActorType:           "member",
+		ActorID:             actorUserID,
+		MemberPrivateUserID: uuidToString(userID),
+		Payload:             map[string]any{"project_id": uuidToString(project.ID)},
+	})
+}
+
+// publishProjectHiddenFromWorkspace tells everyone a project that just became
+// private left out. Best effort: access itself is already enforced, and their
+// pages find out on the next read anyway.
+func (h *Handler) publishProjectHiddenFromWorkspace(r *http.Request, project db.Project, actorUserID string) {
+	ids, err := h.Queries.ListWorkspaceUserIDsOutsideProject(r.Context(), db.ListWorkspaceUserIDsOutsideProjectParams{
+		WorkspaceID: project.WorkspaceID,
+		ProjectID:   project.ID,
+	})
+	if err != nil {
+		slog.Warn("list members who lost a project failed", append(logger.RequestAttrs(r), "project_id", uuidToString(project.ID), "error", err)...)
+		return
+	}
+	for _, id := range ids {
+		h.publishProjectAccessRevoked(project, actorUserID, id)
+	}
 }
 
 // touchProjectSearchIndex re-announces a project's issues and comments to

@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback } from "react";
-import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect } from "react";
+import { hashKey, queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { useAuthStore } from "../auth";
 import { defaultStorage } from "../platform/storage";
@@ -16,7 +16,7 @@ import type { IssueViewScope } from "./queries";
  */
 export type IssueViewPreferenceScope =
   | IssueViewScope
-  | { scope_type: "sidebar" | "sidebar_projects" | "projects_page"; scope_id?: null };
+  | { scope_type: "sidebar" | "sidebar_projects" | "projects_page" | "v1_sidebar" | "v1_projects"; scope_id?: null };
 
 export interface ViewBarPrefs {
   hidden: string[];
@@ -28,8 +28,10 @@ export const EMPTY_VIEW_BAR_PREFS: ViewBarPrefs = { hidden: [], order: [] };
 /** A whole preference document; scopes other than view bars add their own keys. */
 export type IssueViewPreferenceDoc = Partial<ViewBarPrefs> & Record<string, unknown>;
 
+const PREFS_KEY = "issue-view-prefs";
+
 export const issueViewPrefKeys = {
-  all: (wsId: string) => ["issue-view-prefs", wsId] as const,
+  all: (wsId: string) => [PREFS_KEY, wsId] as const,
   scope: (wsId: string, scope: IssueViewPreferenceScope) =>
     [...issueViewPrefKeys.all(wsId), scope.scope_type, scope.scope_id ?? null] as const,
 };
@@ -89,36 +91,47 @@ export function issueViewPreferenceOptions(wsId: string, scope: IssueViewPrefere
 
 interface PreferenceWrite {
   prefs: IssueViewPreferenceDoc;
+  changedKeys: string[];
   workspaceId: string;
   workspaceSlug?: string;
   localKey: string | null;
 }
 
+/** Top-level keys of `next` whose value differs from `base`. */
+function changedPreferenceKeys(base: IssueViewPreferenceDoc, next: IssueViewPreferenceDoc): string[] {
+  return Object.keys(next).filter((key) => hashKey([base[key]]) !== hashKey([next[key]]));
+}
+
 /**
- * Whole-document upsert with an optimistic patch: show/hide toggles and
- * drag-reorder are the canonical optimistic case (locally predictable, same
- * screen, trivial rollback). Returns `save(prefs)`.
+ * Upsert with an optimistic patch: show/hide toggles and drag-reorder are the
+ * canonical optimistic case (locally predictable, same screen, trivial
+ * rollback). Returns `save(prefs, base)`: `prefs` is the whole document, and
+ * the server takes from it only what differs from `base`, so a change made in
+ * another tab meanwhile survives. `base` defaults to the cached document; a
+ * caller that fills in defaults passes the document it started from. The
+ * promise resolves once that write has settled, saved or rolled back; it never
+ * rejects.
  */
 export function useUpdateIssueViewPreference(wsId: string, scope: IssueViewPreferenceScope) {
   const queryClient = useQueryClient();
   const routeSlug = useWorkspaceSlug();
   const queryKey = issueViewPrefKeys.scope(wsId, scope);
-  const { mutate } = useMutation({
+  const { mutateAsync } = useMutation({
     mutationKey: queryKey,
-    // Each write replaces the whole document and builds on the one before it,
-    // so writes to one document go out one at a time, in order: run side by
-    // side, an older write could land last and undo a newer one.
+    // Each write builds on the one before it, so writes to one document go out
+    // one at a time, in order: run side by side, an older write could land last
+    // and undo a newer one.
     scope: { id: queryKey.join(":") },
     // A queued write can go out after the user has switched workspace, so the
     // write names its own workspace rather than inherit the current one.
-    mutationFn: ({ prefs, workspaceId, workspaceSlug, localKey }: PreferenceWrite) => {
+    mutationFn: ({ prefs, changedKeys, workspaceId, workspaceSlug, localKey }: PreferenceWrite) => {
       const current = queryClient.getQueryData<LocalPreference>(issueViewPrefKeys.scope(workspaceId, scope));
       if (current?.localOnly && localKey) {
         defaultStorage.setItem(localKey, JSON.stringify({ prefs, updated_at: new Date().toISOString() }));
         return Promise.resolve(readLocalPreference(localKey, scope));
       }
       if (current?.localOnly) return Promise.reject(new Error("Local preference has no user identity"));
-      return api.putIssueViewPreference({ ...scope, prefs }, workspaceSlug);
+      return api.putIssueViewPreference({ ...scope, prefs, changed_keys: changedKeys }, workspaceSlug);
     },
     onMutate: async ({ prefs, workspaceId }) => {
       const key = issueViewPrefKeys.scope(workspaceId, scope);
@@ -150,9 +163,34 @@ export function useUpdateIssueViewPreference(wsId: string, scope: IssueViewPrefe
     },
   });
   return useCallback(
-    (prefs: IssueViewPreferenceDoc) =>
-      mutate({ prefs, workspaceId: wsId, workspaceSlug: routeSlug ?? getCurrentSlug() ?? undefined, localKey: localPreferenceKey(wsId, scope) }),
-    [mutate, wsId, routeSlug, scope],
+    (prefs: IssueViewPreferenceDoc, base?: IssueViewPreferenceDoc): Promise<void> => {
+      const key = issueViewPrefKeys.scope(wsId, scope);
+      const from = base ?? queryClient.getQueryData<IssueViewPreference>(key)?.prefs ?? {};
+      return mutateAsync({
+        prefs,
+        changedKeys: changedPreferenceKeys(from, prefs),
+        workspaceId: wsId,
+        localKey: localPreferenceKey(wsId, scope),
+        workspaceSlug: routeSlug ?? getCurrentSlug() ?? undefined,
+      }).then(
+        () => undefined,
+        () => undefined,
+      );
+    },
+    [mutateAsync, queryClient, scope, wsId, routeSlug],
+  );
+}
+
+/** Calls `onFailed` each time a preference write fails and its change is undone. */
+export function useIssueViewPreferenceSaveFailed(onFailed: () => void): void {
+  const queryClient = useQueryClient();
+  useEffect(
+    () =>
+      queryClient.getMutationCache().subscribe((event) => {
+        if (event.type !== "updated" || event.action.type !== "error") return;
+        if (event.mutation.options.mutationKey?.[0] === PREFS_KEY) onFailed();
+      }),
+    [queryClient, onFailed],
   );
 }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import {
   Sheet,
   SheetContent,
@@ -13,6 +13,7 @@ import { useT } from "../i18n";
 import { useNavigation } from "../navigation";
 import { AppRail } from "./app-rail";
 import { useAppShell } from "./app-shell-context";
+import { PanelScrollFadeContext } from "./panel-nav";
 import { SpacePanelContent } from "./space-panel";
 import { usePersistentPins } from "./persistent-pins-context";
 import { SharedPinnedSection } from "./panels/shared-pinned-section";
@@ -22,7 +23,7 @@ import type { RailSpaceId } from "@multica/core/paths";
  * Below `md` the rail and the current space's panel move into one sheet,
  * opened by the page header's nav trigger.
  */
-export function CompactNavSheet({ globalActions = true, hiddenSpaces, bottomSlot, extraItems }: { globalActions?: boolean; hiddenSpaces?: readonly RailSpaceId[]; bottomSlot?: React.ReactNode; extraItems?: React.ReactNode }) {
+export function CompactNavSheet({ railFooterSlot, globalActions = true, hiddenSpaces, bottomSlot, extraItems }: { railFooterSlot?: ReactNode; globalActions?: boolean; hiddenSpaces?: readonly RailSpaceId[]; bottomSlot?: React.ReactNode; extraItems?: React.ReactNode } = {}) {
   const { t } = useT("layout");
   const { isCompact, openMobile, setOpenMobile } = useSidebar();
   const { pathname } = useNavigation();
@@ -39,6 +40,7 @@ export function CompactNavSheet({ globalActions = true, hiddenSpaces, bottomSlot
 
   if (!isCompact) return null;
   const hasPanel = !!shell?.hasPanel;
+  const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
 
   return (
     <Sheet open={openMobile} onOpenChange={setOpenMobile}>
@@ -54,10 +56,12 @@ export function CompactNavSheet({ globalActions = true, hiddenSpaces, bottomSlot
           <SheetTitle>{t(($) => $.rail.label)}</SheetTitle>
           <SheetDescription>{t(($) => $.rail.sheet_description)}</SheetDescription>
         </SheetHeader>
-        <AppRail globalActions={globalActions} hiddenSpaces={hiddenSpaces} extraItems={extraItems} bottomSlot={bottomSlot ? <div onClick={() => setOpenMobile(false)}>{bottomSlot}</div> : undefined} />
+        <AppRail showLabels footerSlot={railFooterSlot} globalActions={globalActions} hiddenSpaces={hiddenSpaces} extraItems={extraItems} bottomSlot={bottomSlot ? <div onClick={() => setOpenMobile(false)}>{bottomSlot}</div> : undefined} />
         {hasPanel && (
-          <div className="my-2 mr-2 flex w-[260px] min-w-0 flex-col overflow-hidden rounded-xl bg-page-canvas shadow-[var(--surface-shadow)] ring-1 ring-surface-border">
-            <SpacePanelContent space={shell?.space ?? null} />
+          <div className="my-2 mr-2 flex w-[260px] min-w-0 flex-col overflow-hidden rounded-xl bg-page-canvas ring-hairline ring-page-border">
+            <PanelScrollFadeContext.Provider value={!coarsePointer}>
+              <SpacePanelContent space={shell?.space ?? null} />
+            </PanelScrollFadeContext.Provider>
           </div>
         )}
         {!hasPanel && persistentPins && shell?.space !== "settings" && <SharedPinnedSection compactSheet />}

@@ -19,6 +19,10 @@ const editorDefaultValues = vi.hoisted(() => ({
 // the same or the two records drift apart only in tests.
 let mockUploadIdSeq = 0;
 
+vi.mock("@multica/core/permissions", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/permissions")>()),
+  useIsGuest: () => false,
+}));
 vi.mock("@multica/core/api", () => ({
   // Uploads flow through the coordinator, which calls api.uploadFile (MUL-5181).
   api: { uploadFile: apiUploadFile },
@@ -173,22 +177,27 @@ const entry: TimelineEntry = {
 
 function renderCard(onEdit = vi.fn().mockResolvedValue(undefined), overrides: Partial<ComponentProps<typeof CommentCard>> = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const view = renderWithI18n(
+  const onReply = vi.fn().mockResolvedValue(true);
+  const onDelete = vi.fn();
+  const onToggleReaction = vi.fn();
+  const card = (props: Partial<ComponentProps<typeof CommentCard>> = {}) => (
     <QueryClientProvider client={qc}>
       <CommentCard
         issueId="issue-1"
         entry={entry}
         replies={[]}
         currentUserId="user-1"
-        onReply={vi.fn().mockResolvedValue(true)}
+        onReply={onReply}
         onEdit={onEdit}
-        onDelete={vi.fn()}
-        onToggleReaction={vi.fn()}
+        onDelete={onDelete}
+        onToggleReaction={onToggleReaction}
         {...overrides}
+        {...props}
       />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
-  return { ...view, onEdit };
+  const view = renderWithI18n(card());
+  return { ...view, onEdit, rerenderCard: (props: Partial<ComponentProps<typeof CommentCard>>) => view.rerender(card(props)) };
 }
 
 /** Open the row's ⋯ menu and click Edit. The trigger is icon-only with no
@@ -202,12 +211,12 @@ async function startEditing() {
 }
 
 function getSaveButton() {
-  return screen.getByRole("button", { name: /Save|Uploading…/ });
+  return screen.getByRole("button", { name: /Save|Uploading.../ });
 }
 
 it("animates the reply body while keeping its header visible during collapse", async () => {
   document.documentElement.dataset.interfaceMotion = "on";
-  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { callback(0); return 1; });
   let finish!: () => void;
   const finished = new Promise<void>((resolve) => { finish = resolve; });
@@ -246,6 +255,20 @@ it("renders and folds an independent timeline reply without its root mounted", (
   expect(screen.getByRole("button", { name: /Collapse reply:.*Independent reply/ })).toBe(button);
 });
 
+it("keeps an annotated reply expanded even before a pending jump to its source", () => {
+  const reply = { ...entry, id: "saved-source", parent_id: entry.id, content: "Annotated excerpt" };
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  useCommentDraftStore.getState().addAnnotation("reply:issue-1:comment-1", {
+    id: "independent-note", sourceCommentId: reply.id, sourceActorName: "Ada",
+    quote: reply.content, start: 0, prefix: "", suffix: "", note: "Existing note",
+  });
+  renderWithI18n(<QueryClientProvider client={qc}><ThreadReplyItem
+    issueId="issue-1" root={entry} row={reply} latestReplyId="other-reply"
+    currentUserId="user-1" onEdit={vi.fn()} onDelete={vi.fn()} onToggleReaction={vi.fn()}
+  /></QueryClientProvider>);
+  expect(screen.getByText(reply.content)).toBeInTheDocument();
+});
+
 it("does not rerender an unchanged folded reply when its parent updates", () => {
   const reply = { ...entry, id: "memoized-reply", parent_id: entry.id, content: "Stable reply" };
   const replies = [reply];
@@ -279,7 +302,7 @@ it("keeps an independent reply's edit draft and editing state across unmount", a
 it("captures a reply annotation from an independent timeline row", async () => {
   const reply = { ...entry, id: "virtual-annotation-reply", parent_id: entry.id, content: "Selected virtual reply" };
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  vi.spyOn(window, "matchMedia").mockReturnValue({ matches: false } as MediaQueryList);
+  vi.spyOn(window, "matchMedia").mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() } as unknown as MediaQueryList);
   Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, value: 1024 });
   Object.defineProperty(document.documentElement, "clientHeight", { configurable: true, value: 768 });
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 10, 600, 400));
@@ -314,7 +337,7 @@ it("opens an annotation after its offscreen source reply is mounted", async () =
   const key = "reply:issue-1:comment-1" as const;
   useCommentDraftStore.getState().addAnnotation(key, { id: "saved-virtual-note", sourceCommentId: reply.id, sourceActorName: "Ada",
     quote: "Saved virtual quote", start: 0, prefix: "", suffix: "", note: "Existing note" });
-  vi.spyOn(window, "matchMedia").mockReturnValue({ matches: false } as MediaQueryList);
+  vi.spyOn(window, "matchMedia").mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() } as unknown as MediaQueryList);
   Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, value: 1024 });
   Object.defineProperty(document.documentElement, "clientHeight", { configurable: true, value: 768 });
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 10, 600, 400));
@@ -403,6 +426,23 @@ describe("comment edit — draft snapshot", () => {
 });
 
 describe("comment edit — content conflict", () => {
+  it("preserves the original save base when the thread is collapsed during an edit", async () => {
+    const { onEdit, rerenderCard } = renderCard();
+    await startEditing();
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "My local edit" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Collapse thread" }));
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    rerenderCard({ entry: { ...entry, content: "An edit from another session", revision: 8 } });
+    fireEvent.click(screen.getByRole("button", { name: "Expand thread" }));
+    fireEvent.click(getSaveButton());
+
+    await waitFor(() =>
+      expect(onEdit).toHaveBeenCalledWith("comment-1", "My local edit", [], undefined, "Original body"),
+    );
+    await waitFor(() => expect(screen.queryByTestId("editor")).not.toBeInTheDocument());
+  });
+
   it("keeps the local draft visible and resubmits with the captured content", async () => {
     const onEdit = vi.fn().mockRejectedValue({
       body: { code: "revision_conflict" },

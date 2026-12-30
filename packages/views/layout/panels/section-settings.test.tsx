@@ -65,10 +65,11 @@ describe("InboxSectionSettings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Inbox display" }));
   }
 
-  it("shows each notification kind as delivered unless muted", () => {
+  it("shows each notification kind as delivered unless muted, status changes off by default", () => {
     open();
     expect(toggle("Comments")).not.toBeChecked();
     expect(toggle("Mentions")).toBeChecked();
+    expect(toggle("Status changes")).not.toBeChecked();
   });
 
   it("mutes a kind at write time through the notification preferences", () => {
@@ -77,10 +78,19 @@ describe("InboxSectionSettings", () => {
     expect(preferences.mutate).toHaveBeenCalledWith({ comments: "muted", mentions: "muted" }, expect.anything());
   });
 
-  it("drops a kind from the stored preferences when it is turned back on", () => {
+  it("turns a kind back on", () => {
     open();
     fireEvent.click(toggle("Comments"));
-    expect(preferences.mutate).toHaveBeenCalledWith({}, expect.anything());
+    expect(preferences.mutate).toHaveBeenCalledWith({ comments: "all" }, expect.anything());
+  });
+
+  it("turns status changes on", () => {
+    open();
+    fireEvent.click(toggle("Status changes"));
+    expect(preferences.mutate).toHaveBeenCalledWith(
+      { comments: "muted", status_changes: "all" },
+      expect.anything(),
+    );
   });
 
   it("turns off the section count and the Work badge", () => {
@@ -111,6 +121,22 @@ describe("PinnedSectionSettings", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Reset" }));
     expect(useSidebarTreeStore.getState().pinnedLimit).toBe(5);
+  });
+
+  it("matches V1 sidebar section action styling when rendered with variant='v1' without altering panel default", () => {
+    const { unmount } = render(<PinnedSectionSettings />);
+    const panelBtn = screen.getByRole("button", { name: "Pinned display" });
+    expect(panelBtn.className).toContain("text-muted-foreground");
+    expect(panelBtn.querySelector("svg")?.getAttribute("class")).toContain("size-3.5");
+    unmount();
+
+    render(<PinnedSectionSettings variant="v1" />);
+    const v1Btn = screen.getByRole("button", { name: "Pinned display" });
+    expect(v1Btn.className).toContain("text-faint-foreground");
+    expect(v1Btn.className).toContain("hover:bg-sidebar-accent");
+    expect(v1Btn.className).toContain("data-popup-open:bg-sidebar-accent");
+    expect(v1Btn.querySelector("svg")?.getAttribute("class")).toContain("size-3");
+    expect(v1Btn.querySelector("svg")?.getAttribute("class")).not.toContain("size-3.5");
   });
 });
 

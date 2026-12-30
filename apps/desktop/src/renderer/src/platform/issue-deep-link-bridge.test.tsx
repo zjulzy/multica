@@ -34,6 +34,8 @@ vi.mock("sonner", () => ({ toast: { error } }));
 import { IssueDeepLinkBridge } from "./issue-deep-link-bridge";
 import { WorkspaceWindowBridge } from "./workspace-window-bridge";
 import { routeContentLinkPath } from "./navigation";
+import { useChatDockRequestStore } from "@/stores/chat-dock-request-store";
+import { useDesktopPrefsStore } from "@/stores/desktop-prefs-store";
 import { getActiveTab, useTabStore } from "@/stores/tab-store";
 
 let receive: ((url: string) => void) | undefined;
@@ -56,6 +58,8 @@ const link = (path: string, origin = "https://tasks.example") =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useDesktopPrefsStore.getState().setInboxDockEnabled(false);
+  useChatDockRequestStore.getState().clear();
   state.authenticated = true;
   state.ready = true;
   receive = undefined;
@@ -134,6 +138,53 @@ describe("IssueDeepLinkBridge", () => {
     expect(current.url).toBe(newPath);
     expect(current.history.stack[current.history.index]).toBe(newPath);
     expect(useTabStore.getState().byWorkspace[slug]!.tabs).toHaveLength(tabCount);
+  });
+
+  it("opens an external chat link in the enabled dock without replacing the main page", () => {
+    useDesktopPrefsStore.getState().setInboxDockEnabled(true);
+    useDesktopPrefsStore.getState().setInboxDockOpen(true);
+    const active = getActiveTab(useTabStore.getState());
+    const path = "/acme/chat?session=s-new";
+    render(ui());
+    act(() => receive!(`multica://open/chat?url=${encodeURIComponent("https://tasks.example" + path)}`));
+    expect(useChatDockRequestStore.getState().request).toMatchObject({ workspaceSlug: "acme", path });
+    expect(getActiveTab(useTabStore.getState())).toBe(active);
+  });
+
+  it("hands an ordinary chat link to the destination window's dock", () => {
+    useDesktopPrefsStore.getState().setInboxDockEnabled(true);
+    focusWorkspaceWindow.mockReturnValue(true);
+    const path = "/other/chat?session=s-other";
+    routeContentLinkPath(path);
+    expect(useChatDockRequestStore.getState().request).toBeNull();
+    expect(focusWorkspaceWindow).toHaveBeenCalledWith("other", path, { navigate: true });
+
+    const [, target, options] = focusWorkspaceWindow.mock.calls[0]!;
+    useTabStore.getState().switchWorkspace("other");
+    const active = getActiveTab(useTabStore.getState());
+    render(ui(<WorkspaceWindowBridge />));
+    act(() => receiveWorkspace!({ path: target!, ...options }));
+    expect(useChatDockRequestStore.getState().request).toMatchObject({ workspaceSlug: "other", path });
+    expect(useDesktopPrefsStore.getState().inboxDockOpen).toBe(true);
+    expect(getActiveTab(useTabStore.getState())).toBe(active);
+  });
+
+  it("opens a chat session by link, reusing the open chat tab without adding another", () => {
+    const chatLink = (path: string) =>
+      `multica://open/chat?url=${encodeURIComponent(`https://tasks.example${path}`)}`;
+    useTabStore.getState().openTab("/acme/chat?session=s-old", "", { activate: true });
+    const chatTab = getActiveTab(useTabStore.getState())!;
+    useTabStore.getState().openTab("/acme/issues/ACM-1", "", { activate: true });
+    const tabCount = useTabStore.getState().byWorkspace.acme!.tabs.length;
+    render(ui());
+
+    act(() => receive!(chatLink("/acme/chat?session=s-new")));
+    act(() => receive!(chatLink("/acme/chat?session=s-new")));
+
+    const current = getActiveTab(useTabStore.getState())!;
+    expect(current.id).toBe(chatTab.id);
+    expect(current.url).toBe("/acme/chat?session=s-new");
+    expect(useTabStore.getState().byWorkspace.acme!.tabs).toHaveLength(tabCount);
   });
 
   it("applies the new comment in the workspace's existing window without moving the source", () => {

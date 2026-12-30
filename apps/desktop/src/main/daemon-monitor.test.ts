@@ -53,7 +53,7 @@ async function setup() {
   });
   fetchMock.mockImplementation(async (url) => Response.json(String(url).endsWith("/health") ? health : ok));
   const { setupDaemonManager } = await import("./daemon-manager");
-  setupDaemonManager(() => window, () => [window], { rendererUrl, apiUrl, session: () => session });
+  setupDaemonManager(() => window, () => [window], { monitor: { rendererUrl, apiUrl, session: () => session } });
   await handlers.get("daemon:is-cli-installed")!({});
   await handlers.get("daemon:set-target-api-url")!({}, apiUrl);
   if (process.env.MULTICA_PREVIEW_READ_ONLY !== "1") {

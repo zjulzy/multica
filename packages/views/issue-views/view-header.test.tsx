@@ -1,9 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { IssueView } from "@multica/core/api/schemas";
 import { myIssuesViewStore } from "@multica/core/issues/stores/my-issues-view-store";
-import { useIssuesScopeStore } from "@multica/core/issues/stores/issues-scope-store";
 import type { Project } from "@multica/core/types";
 import { ViewStoreProvider } from "@multica/core/issues/stores/view-store-context";
 import { getIssueSurfaceViewStore } from "@multica/core/issues/stores/surface-view-store";
@@ -17,10 +16,19 @@ import { IssueViewHeader } from "./view-header";
 
 const copyLink = vi.hoisted(() => vi.fn());
 const rename = vi.hoisted(() => vi.fn());
+const setVisibility = vi.hoisted(() => vi.fn());
+const save = vi.hoisted(() => vi.fn());
+const create = vi.hoisted(() => vi.fn());
 const active = vi.hoisted(() => ({ view: null as IssueView | null }));
+const viewer = vi.hoisted(() => ({ guest: false, v1Enabled: false }));
+
+vi.mock("../layout/app-shell-context", () => ({
+  useAppShell: () => (viewer.v1Enabled ? { v1Enabled: true } : null),
+}));
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
 vi.mock("@multica/core/auth", () => ({ useAuthStore: (select: (state: { user: { id: string } }) => unknown) => select({ user: { id: "user-1" } }) }));
+vi.mock("@multica/core/permissions", () => ({ useCurrentMember: () => ({ role: viewer.guest ? "guest" : "member", isLoading: false }) }));
 vi.mock("@multica/core/paths", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@multica/core/paths")>();
   return { ...actual, useWorkspacePaths: () => actual.paths.workspace("acme") };
@@ -35,7 +43,8 @@ it("switches the current project's built-in scope to assigned to me", async () =
     hasActiveFilters: false, isRefreshing: false, surfaceIssues: [], workingAgents: [],
     allowGantt: false, facetCountsExact: false, openCreateIssue: vi.fn(),
   } as unknown as IssueSurfaceController;
-  useIssuesScopeStore.getState().setScope("project:p1", "all");
+  const store = getIssueSurfaceViewStore("project-scope-test");
+  store.getState().clearFilters();
   renderWithI18n(
     <NavigationProvider value={adapter}>
       <ViewStoreProvider store={getIssueSurfaceViewStore("project-scope-test")}>
@@ -44,8 +53,10 @@ it("switches the current project's built-in scope to assigned to me", async () =
     </NavigationProvider>,
   );
   await userEvent.click(screen.getByRole("button", { name: "Assigned to me" }));
-  expect(useIssuesScopeStore.getState().scopes["project:p1"]).toBe("mine");
-  expect(useIssuesScopeStore.getState().scopes.issues).not.toBe("mine");
+  expect(store.getState().assigneeFilters).toEqual([{ type: "member", id: "user-1" }]);
+  expect(store.getState().assigneeTypeFilter).toBe("all");
+  await userEvent.click(screen.getByRole("button", { name: "All" }));
+  expect(store.getState().assigneeFilters).toEqual([]);
 });
 vi.mock("@multica/core/issue-views/use-active-view", () => ({
   useActiveIssueView: () => ({ activeView: active.view, setActive: vi.fn(), missing: false }),
@@ -56,9 +67,10 @@ vi.mock("./use-view-actions", () => ({
     canManage: () => true,
     copyLink,
     rename,
-    save: vi.fn(),
+    setVisibility,
+    save,
     remove: vi.fn(),
-    create: vi.fn(),
+    create,
   }),
 }));
 vi.mock("../issues/components/filter-chips-bar", () => ({
@@ -125,7 +137,12 @@ function renderHeader(kind: "workspace" | "my", store: string, adapter = adapter
 beforeEach(() => {
   copyLink.mockClear();
   rename.mockClear();
+  setVisibility.mockClear();
+  save.mockClear();
+  create.mockClear();
   active.view = null;
+  viewer.guest = false;
+  viewer.v1Enabled = false;
   useIssueViewRenameStore.setState({ target: null });
   useIssueViewEditStore.setState({ viewId: null });
   myIssuesViewStore.setState({ scope: "assigned" });
@@ -142,7 +159,7 @@ describe("IssueViewHeader copy link", () => {
     },
     {
       kind: "my",
-      title: "My Issues",
+      title: "My issues",
       pathname: "/acme/my-issues",
       search: "",
       expected: "/acme/my-issues",
@@ -161,6 +178,35 @@ describe("IssueViewHeader copy link", () => {
     await user.click(screen.getByRole("button", { name: title }));
     await user.click(await screen.findByRole("menuitem", { name: "Copy link" }));
     expect(copyLink).toHaveBeenCalledWith(expected);
+  });
+});
+
+describe("IssueViewHeader new issue button", () => {
+  it("offers a member the new-issue button", () => {
+    renderHeader("my", "header-new-issue-member", adapterFor("/acme/my-issues"));
+    expect(screen.getByRole("button", { name: "New issue" })).toBeInTheDocument();
+  });
+
+  it("hides the new-issue button from a guest (MUL-9420)", () => {
+    viewer.guest = true;
+    renderHeader("my", "header-new-issue-guest", adapterFor("/acme/my-issues"));
+    expect(screen.queryByRole("button", { name: "New issue" })).toBeNull();
+  });
+});
+
+describe("IssueViewHeader visibility", () => {
+  it("keeps the visibility controls in the view's title menu", async () => {
+    active.view = savedView();
+    renderHeader("workspace", "header-visibility");
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("button", { name: "Untitled view" }));
+    await user.click(await screen.findByRole("menuitem", { name: /^Visible to\s*Only me/ }));
+    expect(await screen.findByRole("menuitemradio", { name: "Only me" })).toHaveAttribute("aria-checked", "true");
+    // The open submenu marks its parent menu `pointer-events: none` in jsdom.
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Workspace members" }));
+
+    expect(setVisibility).toHaveBeenCalledWith(active.view, "workspace");
   });
 });
 
@@ -231,5 +277,88 @@ describe("IssueViewHeader edit from elsewhere", () => {
 
     expect(screen.queryByRole("menu", { name: "Filter menu" })).toBeNull();
     expect(useIssueViewEditStore.getState().viewId).toBe("view-2");
+  });
+});
+
+describe("IssueViewHeader assignee type save and reset", () => {
+  it("saves scope_variant when creating a view from workspace with assigneeTypeFilter", async () => {
+    const store = getIssueSurfaceViewStore("header-assignee-type-create");
+    store.setState({ assigneeTypeFilter: "agents" });
+    const dirtyController = { ...controller, hasActiveFilters: true } as IssueSurfaceController;
+
+    renderWithI18n(
+      <NavigationProvider value={adapterFor("/acme/issues")}>
+        <ViewStoreProvider store={store}>
+          <IssueViewHeader controller={dirtyController} base={{ kind: "workspace" }} />
+        </ViewStoreProvider>
+      </NavigationProvider>,
+    );
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Save as view" }));
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope: { scope_type: "workspace" },
+        scopeVariant: "agents",
+      }),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Reset" }));
+    expect(store.getState().assigneeTypeFilter).toBe("all");
+  });
+
+  it("resets and updates scope_variant when editing assigneeTypeFilter on a saved view", async () => {
+    const view = { ...savedView(), scope_variant: "agents" } as IssueView;
+    active.view = view;
+    const store = getIssueSurfaceViewStore("header-assignee-type-saved");
+    store.setState({ assigneeTypeFilter: "members" });
+
+    renderHeader("workspace", "header-assignee-type-saved");
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(save).toHaveBeenCalledWith(view, expect.any(Object), "members");
+
+    await user.click(screen.getByRole("button", { name: "Reset" }));
+    expect(store.getState().assigneeTypeFilter).toBe("agents");
+  });
+});
+
+describe("IssueViewHeader sidebar star controls under Multica 1.0", () => {
+  it("keeps Add to sidebar for built-in views in classic layout", async () => {
+    viewer.v1Enabled = false;
+    renderHeader("workspace", "header-star-classic");
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "All issues" }));
+    expect(await screen.findByRole("menuitem", { name: "Add to sidebar" })).toBeInTheDocument();
+  });
+
+  it("hides Add/Remove sidebar items for built-in views in Multica 1.0 while keeping them for custom views", async () => {
+    viewer.v1Enabled = true;
+    const user = userEvent.setup();
+
+    // Built-in All issues
+    const first = renderHeader("workspace", "header-star-v1-all");
+    await user.click(screen.getByRole("button", { name: "All issues" }));
+    await screen.findByRole("menuitem", { name: "Copy link" });
+    expect(screen.queryByRole("menuitem", { name: "Add to sidebar" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Remove from sidebar" })).toBeNull();
+    first.unmount();
+
+    // Filtered built-in Subscribed
+    active.view = { ...savedView(), id: "subscribed", name: "Subscribed" } as IssueView;
+    const second = renderHeader("workspace", "header-star-v1-subscribed");
+    await user.click(screen.getByRole("button", { name: "Subscribed" }));
+    await screen.findByRole("menuitem", { name: "Copy link" });
+    expect(screen.queryByRole("menuitem", { name: "Add to sidebar" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Remove from sidebar" })).toBeNull();
+    second.unmount();
+
+    // Custom saved view keeps Add to sidebar
+    active.view = savedView();
+    renderHeader("workspace", "header-star-v1-custom");
+    await user.click(screen.getByRole("button", { name: "Untitled view" }));
+    expect(await screen.findByRole("menuitem", { name: "Add to sidebar" })).toBeInTheDocument();
   });
 });

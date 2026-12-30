@@ -57,12 +57,12 @@ describe("AgentStatusHub", () => {
     const { rerender } = renderWithI18n(<AgentStatusHub preview />);
     expect(screen.getByRole("link", { name: /Alice/ }).querySelector('[data-agent-workload="running"]')).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Bob/ }).querySelector('[data-agent-workload="queued"]')).toBeInTheDocument();
-    expect(screen.getByText("示例")).toBeInTheDocument();
+    expect(screen.getByText("Sample")).toBeInTheDocument();
     data.tasks = [task("b", "running", "real")];
     rerender(<AgentStatusHub preview />);
     expect(screen.queryByRole("link", { name: /Alice/ })).toBeNull();
     expect(screen.getByRole("link", { name: /Bob/ }).querySelector('[data-agent-workload="running"]')).toBeInTheDocument();
-    expect(screen.queryByText("示例")).toBeNull();
+    expect(screen.queryByText("Sample")).toBeNull();
   });
 
   it("updates from queued to running and disappears when the task completes", () => {
@@ -106,7 +106,7 @@ describe("AgentStatusHub", () => {
     expect(screen.getByText("Running: 1 · Queued: 1")).toBeInTheDocument();
     expect(link.querySelector('[data-agent-workload="running"]')).toBeInTheDocument();
     expect(link.querySelector('[data-agent-unread]')).toBeInTheDocument();
-    expect(link.querySelector(".lucide-hourglass")).not.toBeInTheDocument();
+    expect(link.querySelector("[data-agent-queued]")).not.toBeInTheDocument();
   });
 
   it("opens an unread notification through the supplied Dock handler without navigating", () => {
@@ -145,7 +145,7 @@ describe("AgentStatusHub", () => {
     const link = screen.getByRole("link", { name: /Alice/ });
     expect(link.querySelector('[data-agent-workload="queued"]')).toBeInTheDocument();
     expect(link.querySelector('[data-agent-unread]')).toBeInTheDocument();
-    expect(link.querySelector(".lucide-hourglass")).toBeInTheDocument();
+    expect(link.querySelector("[data-agent-queued]")).toBeInTheDocument();
   });
 
 });

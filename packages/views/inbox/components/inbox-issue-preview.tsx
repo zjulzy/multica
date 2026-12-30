@@ -4,7 +4,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import { useQuery } from "@tanstack/react-query";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useWorkspacePaths } from "@multica/core/paths";
+import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
 import { issueDetailOptions } from "@multica/core/issues/queries";
 import { ActorDirectoryBoundary } from "@multica/core/workspace/actor-directory";
 import { selectStandaloneAttachments } from "@multica/core/attachments/image-sequence";
@@ -27,8 +27,8 @@ import { scrollInboxTargetIntoView } from "./scroll-inbox-target";
 const LightweightInboxContext = createContext({ enabled: false, replyLimit: 6 });
 export const LightweightInboxProvider = LightweightInboxContext.Provider;
 type PreviewProps = { issueId: string; highlightCommentId?: string; highlightRequestToken?: number; leadingAction?: ReactNode };
-export function InboxIssueContent({ children, ...props }: PreviewProps & { children: ReactNode }) {
-  return useContext(LightweightInboxContext).enabled ? <InboxIssuePreview {...props} /> : <>{children}</>;
+export function InboxIssueContent({ children, ...props }: PreviewProps & { children: ReactNode; highlightAppRequestId?: string }) {
+  return useContext(LightweightInboxContext).enabled && !props.highlightAppRequestId ? <InboxIssuePreview {...props} /> : <>{children}</>;
 }
 
 export function InboxIssuePreview(props: PreviewProps) {
@@ -48,14 +48,15 @@ function InboxIssuePreviewContent({ issueId, highlightCommentId, highlightReques
   const issueQuery = useQuery(issueDetailOptions(wsId, issueId));
   const issue = issueQuery.data ?? null;
   const actions = useIssueActions(issue);
-  const { timeline, loading, isError, refetch, submitReply, submitComment } = useIssueTimeline(issueId, user?.id);
+  const { timeline, loading, error: timelineError, refetch, submitReply, submitComment } = useIssueTimeline(issueId, user?.id);
+  const isError = !!timelineError;
   const selected = useMemo(() => selectInboxConversation(timeline, highlightCommentId, replyLimit), [timeline, highlightCommentId, replyLimit]);
   const targetRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (highlightCommentId && !loading && !selected.targetMissing && scrollerRef.current && targetRef.current) scrollInboxTargetIntoView(scrollerRef.current, targetRef.current);
   }, [issueId, highlightCommentId, highlightRequestToken, loading, selected.targetMissing]);
-  const fullPath = `${paths.issueDetail(issue?.identifier ?? issueId)}${highlightCommentId ? `#comment-${encodeURIComponent(highlightCommentId)}` : ""}`;
+  const fullPath = `${paths.issueDetail(issueRouteRef(issue ?? { id: issueId, identifier: null }))}${highlightCommentId ? `#comment-${encodeURIComponent(highlightCommentId)}` : ""}`;
 
   return <div className="flex min-h-0 flex-1 flex-col bg-background">
     <div className="flex min-h-12 shrink-0 items-center gap-2 border-b px-4 py-2">
@@ -92,7 +93,7 @@ function InboxIssuePreviewContent({ issueId, highlightCommentId, highlightReques
           </div>;
         })}
         {!loading && !isError && !selected.targetMissing && user && (selected.rootId
-          ? <ReplyInput issueId={issueId} parentId={selected.rootId} avatarType="member" avatarId={user.id} draftKey={`reply:${issueId}:${selected.rootId}`} onSubmit={(content, attachmentIds, suppress, steer) => submitReply(selected.rootId!, content, attachmentIds, suppress, steer)} />
+          ? <ReplyInput key={selected.rootId} issueId={issueId} parentId={selected.rootId} avatarType="member" avatarId={user.id} draftKey={`reply:${issueId}:${selected.rootId}`} onSubmit={(content, attachmentIds, suppress, steer) => submitReply(selected.rootId!, content, attachmentIds, suppress, steer)} />
           : <CommentInput issueId={issueId} onSubmit={submitComment} />)}
       </div>
     </div>

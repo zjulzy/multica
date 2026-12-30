@@ -3,13 +3,13 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { configureShortcutPlatform } from "@multica/core/shortcuts";
 
-const env = vi.hoisted(() => ({ slug: "team", ready: undefined as ((token: string) => void) | undefined, back: vi.fn(), replace: vi.fn() }));
+const env = vi.hoisted(() => ({ slug: "team", hash: "", ready: undefined as ((token: string) => void) | undefined, back: vi.fn(), replace: vi.fn() }));
 vi.mock("@multica/core/auth", () => ({ useAuthStore: (select: (s: unknown) => unknown) => select({ user: { id: "user" } }) }));
 vi.mock("@multica/core/platform", () => ({ getCurrentSlug: () => env.slug, subscribeToCurrentSlug: () => () => {} }));
 vi.mock("@multica/core/issues/canonical-id", () => ({ useCanonicalIssue: (_ws: string, id: string) => ({ canonicalId: id || null, issue: { title: id } }) }));
 vi.mock("@multica/core/workspace", () => ({ workspaceListOptions: () => ({ queryKey: ["workspaces"], queryFn: async () => [] }) }));
 vi.mock("@multica/core/pins/queries", () => ({ pinListOptions: (ws: string, user: string) => ({ queryKey: ["pins", ws, user], queryFn: async () => [] }) }));
-vi.mock("@multica/views/navigation", () => ({ useNavigation: () => ({ back: env.back, push: vi.fn(), replace: env.replace }) }));
+vi.mock("@multica/views/navigation", () => ({ useNavigation: () => ({ pathname: "/team/issues/one", hash: env.hash, back: env.back, push: vi.fn(), replace: env.replace }) }));
 vi.mock("@multica/views/i18n", () => ({ useT: () => ({ t: () => "Loading" }) }));
 vi.mock("@multica/views/issues/components", () => ({ EmbeddedIssueShellHeader: ({ issue, sidebarOpen, onCommand }: { issue: { title: string }; sidebarOpen: boolean; onCommand: (value: { command: string }) => void }) => <button data-sidebar-open={String(sidebarOpen)} onClick={() => onCommand({ command: "toggle-sidebar" })}>{issue.title}</button> }));
 
@@ -21,7 +21,45 @@ import { EmbeddedGuestHost } from "./embedded-guest-host";
 function Snapshot() { const value = usePinnedIssueCacheSnapshot(); return <span data-testid="enabled">{String(value?.enabled)}</span>; }
 
 describe("embedded guest host", () => {
-  beforeEach(() => { vi.stubEnv("VITE_INBOX_CACHE_EXPERIMENT", "1"); env.slug = "team"; env.ready = undefined; env.back.mockClear(); env.replace.mockClear(); useRenderedRouteStore.setState({ pathname: "/team/issues/one" }); useDesktopPrefsStore.setState({ pinnedIssueCacheEnabled: true }); });
+  beforeEach(() => { vi.stubEnv("VITE_INBOX_CACHE_EXPERIMENT", "1"); env.slug = "team"; env.hash = ""; env.ready = undefined; env.back.mockClear(); env.replace.mockClear(); useRenderedRouteStore.setState({ pathname: "/team/issues/one" }); useDesktopPrefsStore.setState({ pinnedIssueCacheEnabled: true }); });
+  it("lets the ordinary detail land on anchors and reuses the guest on unanchored visits", async () => {
+    const prepare = vi.fn(async () => ({ token: "ticket", key: JSON.stringify(["user", "ws", "one"]), url: "http://localhost/guest" }));
+    Object.defineProperty(window, "desktopAPI", { configurable: true, value: {
+      prepareEmbeddedGuest: prepare,
+      activateEmbeddedGuest: vi.fn(async () => true),
+      hideEmbeddedGuest: vi.fn(async () => {}),
+      removeEmbeddedGuest: vi.fn(async () => {}),
+      onEmbeddedGuestReady: (cb: (token: string) => void) => { env.ready = cb; return () => {}; },
+      onEmbeddedIssueNavigation: () => () => {},
+    } });
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+    client.setQueryData(["workspaces"], [{ id: "ws", slug: "team" }]);
+    client.setQueryData(["pins", "ws", "user"], [{ item_type: "issue", item_id: "one" }]);
+    const host = () => <QueryClientProvider client={client}><EmbeddedGuestHost><Snapshot /></EmbeddedGuestHost></QueryClientProvider>;
+    env.hash = "#comment-first";
+    const view = render(host());
+    expect(screen.getByTestId("enabled")).toHaveTextContent("false");
+    expect(prepare).not.toHaveBeenCalled();
+
+    env.hash = "";
+    view.rerender(host());
+    await waitFor(() => expect(view.container.querySelector("webview")).not.toBeNull());
+    await act(async () => env.ready!("ticket"));
+    const guest = view.container.querySelector("webview");
+    await waitFor(() => expect(guest).toBeVisible());
+
+    for (const hash of ["#app-request-approval", "#comment-next"]) {
+      env.hash = hash;
+      view.rerender(host());
+      expect(screen.getByTestId("enabled")).toHaveTextContent("false");
+      expect(guest).not.toBeVisible();
+    }
+    env.hash = "";
+    view.rerender(host());
+    await waitFor(() => expect(guest).toBeVisible());
+    expect(prepare).toHaveBeenCalledTimes(1);
+    view.unmount();
+  });
   it("syncs successful writes without websocket and never navigates away from a different issue after deletion", async () => {
     let activeToken = "";
     const prepare = vi.fn(async (request: { issueId: string }) => ({ token: `ticket-${request.issueId}`, key: JSON.stringify(["user", "ws", request.issueId]), url: `http://localhost/${request.issueId}` }));

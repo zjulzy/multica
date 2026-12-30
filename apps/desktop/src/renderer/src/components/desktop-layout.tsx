@@ -1,14 +1,26 @@
 import { LightweightInboxProvider } from "@multica/views/inbox";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
+import { useReducedMotion } from "@multica/core/appearance";
+import { agentTaskSnapshotOptions } from "@multica/core/agents";
+import { useChatStore } from "@multica/core/chat";
+import { useSearchStore } from "@multica/core/command-bar";
+import { useModalStore } from "@multica/core/modals";
+import { useV1LayoutOverride } from "@multica/core/navigation";
+import { useIsGuest } from "@multica/core/permissions";
+import { runtimeListOptions } from "@multica/core/runtimes/queries";
+import { getShortcut, type ShortcutChord } from "@multica/core/shortcuts";
+import { agentListOptions } from "@multica/core/workspace/queries";
+import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
-import { MulticaIcon } from "@multica/ui/components/common/multica-icon";
 import {
   useNavigationInputBindings,
   useTabHistory,
 } from "@/hooks/use-tab-history";
 import {
   SidebarProvider,
+  SidebarTrigger,
   useSidebar,
 } from "@multica/ui/components/ui/sidebar";
 import { ModalRegistry } from "@multica/views/modals/registry";
@@ -20,20 +32,32 @@ import {
   PersistentPinsProvider,
   ResourceLeadingVisual,
   useTabPresentation,
+  AppShellCanvasSkeleton,
   AppShellProvider,
   CompactNavSheet,
   GlobalShortcuts,
+  KeptRowsRelease,
   NavigationProgress,
   NewIssueButton,
   SearchButton,
+  PreferenceSaveFailureToast,
   ShellRouteDataPrefetch,
   SpacePanel,
+  V1CompactNavSheet,
+  V1DocsTreeColumn,
+  V1Sidebar,
+  openCreateIssueForPath,
+  useAppShell,
 } from "@multica/views/layout";
 import { SearchCommand } from "@multica/views/search";
-import { FloatingChat } from "@multica/views/chat";
+import { FloatingChat } from "@multica/views/chat/floating-chat";
+import { canUseFloatingChatSurface } from "@multica/views/chat/floating-chat-visibility";
 import { StarPrompt } from "@multica/views/star-prompt";
+import { WorkspaceTrialNotices } from "@multica/views/billing";
 import { WhatsNewDeck } from "@multica/views/whats-new";
-import { WorkspaceSlugProvider, useCurrentWorkspace } from "@multica/core/paths";
+import { LayoutTour } from "@multica/views/layout-tour";
+import { ProjectActivityProvider } from "@multica/views/projects/components/project-chat-activity";
+import { WorkspaceSlugProvider, paths, useCurrentWorkspace } from "@multica/core/paths";
 import { workspaceListOptions } from "@multica/core/workspace";
 import {
   AppLink,
@@ -44,27 +68,39 @@ import { getCurrentSlug, subscribeToCurrentSlug, systemNotificationPath } from "
 import { useDesktopUnreadBadge } from "@multica/views/platform";
 import { useLocale, useT } from "@multica/views/i18n";
 import { Activity } from "@multica/ui/icons";
+import { ActionShortcutKeycaps } from "@multica/views/common/shortcut-keycaps";
 import {
   DesktopNavigationProvider,
   routeContentLinkPath,
 } from "@/platform/navigation";
 import { useRenderedRouteStore } from "@/stores/rendered-route-store";
-import { useActiveTabUrl } from "@/stores/tab-store";
+import { useActiveTabUrl, useTabStore } from "@/stores/tab-store";
 import { useDesktopPrefsStore } from "@/stores/desktop-prefs-store";
 import { DesktopInboxDockLayout } from "./inbox-dock";
 import { SakuraDecoration } from "./sakura-decoration";
 import { ThemeAmbience } from "./theme-ambience";
+import type { AppMenuCommand } from "../../../shared/app-menu";
+import type { DaemonStatus } from "../../../shared/daemon-types";
+import type { TrayActiveTaskSummary } from "../../../shared/daemon-tray";
+import { DaemonPanel } from "./daemon-panel";
+import { selectLocalDaemonTrayTasks } from "./tray-active-tasks";
 import { TabBar } from "./tab-bar";
 import { TabContent } from "./tab-content";
 import { EmbeddedGuestHost } from "./embedded-guest-host";
 import { WindowOverlay } from "./window-overlay";
-import { WindowToolbar, windowToolbarClearance } from "./window-toolbar";
 import { useHeaderAlignment } from "./use-header-alignment";
-import { isWindowsDesktop, WINDOWS_CONTROLS_CLEARANCE } from "@/platform/desktop-os";
 import liworkLogo from "../assets/liwork-logo.svg?raw";
 
+import {
+  UpdatePromptCornerCard,
+  UpdatePromptProvider,
+  UpdateRailEntry,
+} from "./update-notification";
+import { WindowHistoryButtons, WindowToolbar } from "./window-toolbar";
+import { useWindowChrome } from "@/hooks/use-window-chrome";
+
 const TOP_BAR_HEIGHT_CLASS = "h-10";
-const RAIL_WIDTH = 56;
+const RAIL_WIDTH = 64;
 const TITLE_BAR_ACTION_CLASS = "flex size-7 items-center justify-center rounded-md text-faint-foreground transition-colors duration-150 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-2 [&_svg]:size-4";
 
 function RailTopSpacer() {
@@ -79,9 +115,10 @@ function LiworkMark() {
 function LiworkRailItem({ slug }: { slug: string }) {
   const { pathname } = useNavigation();
   const href = `/${encodeURIComponent(slug)}/liwork`;
-  return <li><AppLink href={href} aria-label="LiWork" aria-current={pathname === href ? "page" : undefined} className="group relative flex h-[52px] w-[52px] flex-col items-center justify-center gap-1 rounded-xl text-muted-foreground transition-colors hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-sidebar-accent-foreground">
+  const label = "LiWork";
+  return <li><AppLink href={href} aria-label={label} aria-current={pathname === href ? "page" : undefined} className="group relative flex h-[52px] w-[52px] flex-col items-center justify-center gap-1 rounded-xl text-muted-foreground transition-colors hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-sidebar-accent-foreground">
     <LiworkMark />
-    <span className="text-micro leading-[14px]">LiWork</span>
+    <span className="text-micro leading-[14px]">{label}</span>
   </AppLink></li>;
 }
 
@@ -92,16 +129,16 @@ function PerformanceRailItem({ slug }: { slug: string }) {
   return <li><AppLink href={href} aria-label={label} aria-current={pathname === href ? "page" : undefined} className="group relative flex h-[52px] w-[52px] flex-col items-center justify-center gap-1 rounded-xl text-muted-foreground transition-colors hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-sidebar-accent-foreground"><Activity className="size-5" /><span className="text-micro leading-[14px]">{label}</span></AppLink></li>;
 }
 
-function DesktopRail({ hub, dockEnabled, slug }: { hub: React.ReactNode; dockEnabled: boolean; slug: string }) {
+function DesktopRail({ hub, dockEnabled, extraItems }: { hub: ReactNode; dockEnabled: boolean; extraItems: ReactNode }) {
   const singleTabMode = useDesktopPrefsStore((s) => s.singleTabMode);
-  const liworkMonitorEnabled = useDesktopPrefsStore((s) => s.liworkMonitorEnabled);
-  const performanceMonitorEnabled = useDesktopPrefsStore((s) => s.performanceMonitorEnabled);
   return (
     <AppRail
       topSlot={<RailTopSpacer />}
+      showLabels
+      footerSlot={<UpdateRailEntry />}
       globalActions={false}
       bottomSlot={hub}
-      extraItems={<>{liworkMonitorEnabled && <LiworkRailItem slug={slug} />}{performanceMonitorEnabled && <PerformanceRailItem slug={slug} />}</>}
+      extraItems={extraItems}
       hiddenSpaces={dockEnabled ? ["chat"] : []}
       className={cn("hidden pt-0 md:flex", singleTabMode ? "[--rail-divider-offset:3rem]" : "[--rail-divider-offset:2.5rem]")}
     />
@@ -131,18 +168,21 @@ function useNativeNavigationGestures() {
 function MainTopBar({ railMounted, headerSlotRef, chatDockVisible }: { railMounted: boolean; headerSlotRef: (el: HTMLDivElement | null) => void; chatDockVisible: boolean }) {
   const singleTabMode = useDesktopPrefsStore((s) => s.singleTabMode);
   const { isCompact } = useSidebar();
-  const clearance = windowToolbarClearance();
-  const toolbarClearance =
-    railMounted && !isCompact
-      ? clearance - RAIL_WIDTH
-      : clearance;
+  const { toolbarWidth, hasTitleBarOverlay } = useWindowChrome();
+  const toolbarClearance = isCompact
+    ? toolbarWidth
+    : Math.max(0, toolbarWidth - RAIL_WIDTH);
 
   return (
     <header
       data-slot="main-top-bar"
       data-mc="tab-bar"
-      className={cn("relative shrink-0 flex items-center gap-2", singleTabMode ? "h-12" : TOP_BAR_HEIGHT_CLASS)}
-      style={{ paddingLeft: toolbarClearance, paddingRight: isWindowsDesktop() ? WINDOWS_CONTROLS_CLEARANCE : 0 }}
+      data-titlebar-overlay={hasTitleBarOverlay ? "true" : undefined}
+      className={cn(
+        "relative shrink-0 flex items-center gap-2 transition-[padding-left] duration-150 ease-ui-out motion-reduce:transition-none",
+        singleTabMode ? "h-12" : TOP_BAR_HEIGHT_CLASS,
+      )}
+      style={{ paddingLeft: toolbarClearance }}
     >
       <div
         aria-hidden
@@ -201,6 +241,42 @@ function SingleTabHeaderSlot({
   );
 }
 
+const CURTAIN_ENTER_DURATION = 0.16;
+const CURTAIN_EXIT_DURATION = 0.14;
+
+function WorkspaceLoadingCurtain({
+  label,
+  reduceMotion,
+}: {
+  label: string;
+  reduceMotion: boolean;
+}) {
+  const isPresent = useIsPresent();
+  return (
+    <motion.div
+      aria-label={label}
+      aria-live="polite"
+      role="status"
+      initial={reduceMotion ? false : { opacity: 0 }}
+      animate={{
+        opacity: 1,
+        transition: { duration: reduceMotion ? 0 : CURTAIN_ENTER_DURATION, ease: UI_EASE_OUT },
+      }}
+      exit={{
+        opacity: 0,
+        transition: { duration: reduceMotion ? 0 : CURTAIN_EXIT_DURATION, ease: UI_EASE_OUT },
+      }}
+      className={cn(
+        "absolute inset-0 z-20 flex bg-page-canvas",
+        !isPresent && "pointer-events-none",
+      )}
+    >
+      <AppShellCanvasSkeleton />
+      <span className="sr-only">{label}</span>
+    </motion.div>
+  );
+}
+
 // The content card: the space panel and the tab content share one surface,
 // split by a single hairline. It hugs the rail; without one (compact, or no
 // workspace yet) it mirrors the fixed mr-2 so it sits centred in the frame.
@@ -208,14 +284,27 @@ function MainCanvas({
   children,
   railMounted,
   showWorkspaceLoading,
+  v1 = false,
+  leadingSlot,
 }: {
   children: React.ReactNode;
   railMounted: boolean;
   showWorkspaceLoading: boolean;
+  v1?: boolean;
+  leadingSlot?: React.ReactNode;
 }) {
   const { isCompact } = useSidebar();
   const { t } = useT("layout");
+  const reduceMotion = useReducedMotion();
   const loadingLabel = t(($) => $.workspace_loader.loading_workspace);
+
+  const content = (
+    <div data-slot="desktop-content-card" className="relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-page bg-page-canvas shadow-page ring-hairline ring-page-border">
+      <SakuraDecoration />
+      <ThemeAmbience />
+      {children}
+    </div>
+  );
 
   return (
     <div
@@ -223,29 +312,111 @@ function MainCanvas({
       data-mc="page"
       className={cn(
         "relative mr-2 mb-2 flex min-h-0 flex-1 flex-row",
-        railMounted && !isCompact ? "ml-0" : "ml-2",
+        isCompact ? "ml-2" : "ml-0",
       )}
     >
-      {railMounted && <SpacePanel />}
-      <div data-slot="desktop-content-card" className="relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl bg-page-canvas shadow-[var(--surface-shadow)] ring-1 ring-surface-border">
-        <SakuraDecoration />
-        <ThemeAmbience />
-        {children}
-      </div>
-      {showWorkspaceLoading && (
-        <div
-          aria-label={loadingLabel}
-          aria-live="polite"
-          className="absolute inset-0 z-20 flex items-center justify-center bg-page-canvas"
-          role="status"
-        >
-          <div className="flex flex-col items-center gap-4">
-            <MulticaIcon mode="think" size={40} />
-            <p className="text-body text-muted-foreground">{loadingLabel}</p>
-          </div>
-        </div>
+      {railMounted && !v1 && <SpacePanel />}
+      {leadingSlot}
+      {content}
+      {reduceMotion ? (
+        showWorkspaceLoading && (
+          <WorkspaceLoadingCurtain label={loadingLabel} reduceMotion />
+        )
+      ) : (
+        <AnimatePresence initial={false}>
+          {showWorkspaceLoading && (
+            <WorkspaceLoadingCurtain
+              key="workspace-loading-curtain"
+              label={loadingLabel}
+              reduceMotion={false}
+            />
+          )}
+        </AnimatePresence>
       )}
     </div>
+  );
+}
+
+/**
+ * Desktop top bar for Multica 1.0:
+ * - Left zone (`desktop-v1-top-left`) matches `--sidebar-width` when expanded
+ *   (and tracks drag-resize via `--sidebar-live-width`), placing macOS traffic
+ *   lights on the far left and `[SidebarTrigger] [Back] [Forward]` flush right
+ *   against the sidebar edge so the Tab Bar begins pixel-aligned with `MainCanvas`.
+ * - When collapsed to the 52px compact rail (or narrow <=900px drawer), the left
+ *   zone glides smoothly to the compact controls width right beside traffic lights,
+ *   keeping `[SidebarTrigger]` permanently accessible in one stable place.
+ */
+const V1_TOP_CONTROLS_WIDTH = 100;
+
+function DesktopV1TopBar({ headerSlotRef }: { headerSlotRef: (el: HTMLDivElement | null) => void }) {
+  const singleTabMode = useDesktopPrefsStore((s) => s.singleTabMode);
+  const { open, isCompact } = useSidebar();
+  const shell = useAppShell();
+  const { toolbarLeadingInset, hasTitleBarOverlay } = useWindowChrome();
+  const compactControlsWidth = toolbarLeadingInset + V1_TOP_CONTROLS_WIDTH;
+  const alignToSidebar = open && !isCompact;
+  const reduceMotion = useReducedMotion();
+  // Move the controls and tabs together without resizing the tab strip
+  // every frame. Dragging still follows the live width directly.
+  const slide = {
+    layout: reduceMotion ? false : "position",
+    layoutDependency: alignToSidebar,
+    transition: { duration: UI_MOTION_DURATION.standard, ease: UI_EASE_OUT },
+  } as const;
+
+  return (
+    <header
+      data-slot="main-top-bar"
+      data-mc="tab-bar"
+      data-titlebar-overlay={hasTitleBarOverlay ? "true" : undefined}
+      className={cn(
+        "relative flex w-full shrink-0 items-center",
+        singleTabMode ? "h-12" : TOP_BAR_HEIGHT_CLASS,
+      )}
+      style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
+    >
+      <div
+        data-slot="desktop-v1-top-left"
+        data-sidebar-resize-consumer=""
+        className="flex h-full shrink-0 items-center justify-end pr-2"
+        style={{
+          paddingLeft: toolbarLeadingInset,
+          minWidth: compactControlsWidth,
+          width: alignToSidebar
+            ? "var(--sidebar-live-width, var(--sidebar-width))"
+            : `${compactControlsWidth}px`,
+        }}
+      >
+        <motion.div
+          {...slide}
+          className="relative z-10 flex shrink-0 items-center gap-1"
+          style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+        >
+          <SidebarTrigger
+            className="size-7 text-faint-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+            shortcut={<ActionShortcutKeycaps action="toggleSidebar" />}
+            onClick={
+              shell
+                ? (event) => {
+                    event.preventDefault();
+                    shell.toggleNav();
+                  }
+                : undefined
+            }
+            style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+          />
+          <WindowHistoryButtons gapClassName="gap-1" />
+        </motion.div>
+      </div>
+      <motion.div
+        {...slide}
+        data-slot="main-top-bar-content"
+        className={cn("relative z-10 flex h-full min-w-0 max-w-full items-center", singleTabMode && "flex-1")}
+      >
+        {singleTabMode ? <SingleTabHeaderSlot headerSlotRef={headerSlotRef} /> : <TabBar v1 />}
+      </motion.div>
+    </header>
   );
 }
 
@@ -294,10 +465,274 @@ function MaybeEmbeddedGuestHost({ children, headerTarget }: { children: ReactNod
   return import.meta.env.PROD || import.meta.env.VITE_NATIVE_ISSUE_CACHE_EXPERIMENT === "1" ? <EmbeddedGuestHost headerTarget={headerTarget}>{children}</EmbeddedGuestHost> : children;
 }
 
+function dispatchSyntheticShortcut(target: EventTarget, chord: ShortcutChord | null): void {
+  if (!chord) return;
+  const isMac = window.desktopAPI.appInfo.os === "macos";
+  target.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: chord.key,
+      metaKey: isMac ? chord.modifiers.primary || chord.modifiers.meta : chord.modifiers.meta,
+      ctrlKey: !isMac ? chord.modifiers.primary || chord.modifiers.control : chord.modifiers.control,
+      altKey: chord.modifiers.alt,
+      shiftKey: chord.modifiers.shift,
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+}
+
+function DesktopGuestRoleSync({
+  workspaceId,
+  guestRef,
+}: {
+  workspaceId: string;
+  guestRef: React.MutableRefObject<boolean>;
+}) {
+  guestRef.current = useIsGuest(workspaceId);
+  return null;
+}
+
+/** Routes native OS application menu commands into the active desktop shell. */
+function DesktopAppMenuBridge({
+  slug,
+  onOpenDaemonLogs,
+}: {
+  slug: string;
+  onOpenDaemonLogs: () => void;
+}) {
+  const { toggleSidebar } = useSidebar();
+  const shell = useAppShell();
+  const toggleNav = shell?.toggleNav ?? toggleSidebar;
+  const v1Enabled = shell?.v1Enabled ?? false;
+  const navigation = useNavigation();
+  const workspace = useCurrentWorkspace();
+  const guestRef = useRef(false);
+  if (!workspace?.id) guestRef.current = false;
+  const workspacePaths = useMemo(() => paths.workspace(slug), [slug]);
+
+  const depsRef = useRef({ navigation, toggleNav, v1Enabled, workspacePaths, onOpenDaemonLogs });
+  depsRef.current = { navigation, toggleNav, v1Enabled, workspacePaths, onOpenDaemonLogs };
+
+  useEffect(() => {
+    return window.desktopAPI.onAppMenuCommand?.((command: AppMenuCommand) => {
+      const isGuest = guestRef.current;
+      const {
+        navigation: nav,
+        toggleNav: toggle,
+        v1Enabled: isV1,
+        workspacePaths: p,
+        onOpenDaemonLogs: openLogs,
+      } = depsRef.current;
+      const canUseFloatingChat = () =>
+        !isGuest &&
+        !isV1 &&
+        canUseFloatingChatSurface(
+          useChatStore.getState().floatingChatEnabled,
+          nav.pathname,
+          p.chat(),
+        );
+      switch (command) {
+        case "new-tab": {
+          if (useDesktopPrefsStore.getState().singleTabMode) return;
+          const activeSlug = useTabStore.getState().activeWorkspaceSlug;
+          if (!activeSlug) return;
+          const tabId = useTabStore
+            .getState()
+            .addTab(paths.workspace(activeSlug).issues(), "");
+          if (tabId) useTabStore.getState().setActiveTab(tabId);
+          return;
+        }
+        case "reopen-closed-tab":
+          if (useDesktopPrefsStore.getState().singleTabMode) return;
+          useTabStore.getState().reopenClosedTab();
+          return;
+        case "new-issue":
+          if (!isGuest && !useModalStore.getState().modal) {
+            openCreateIssueForPath(nav.pathname);
+          }
+          return;
+        case "new-chat":
+          if (isV1) {
+            if (!isGuest) {
+              useChatStore.getState().setActiveSession(null);
+              nav.push(`${p.chat()}?new=1`);
+            }
+            return;
+          }
+          if (canUseFloatingChat()) {
+            useChatStore.getState().startNewChat();
+          }
+          return;
+        case "open-command-palette":
+          useSearchStore.getState().toggle();
+          return;
+        case "find-in-page":
+          dispatchSyntheticShortcut(document, getShortcut("findInIssue"));
+          return;
+        case "toggle-sidebar":
+          toggle();
+          return;
+        case "toggle-right-sidebar":
+          dispatchSyntheticShortcut(document, getShortcut("toggleRightSidebar"));
+          return;
+        case "toggle-chat":
+          if (isV1) {
+            if (!isGuest) nav.push(p.chat());
+            return;
+          }
+          if (canUseFloatingChat()) {
+            useChatStore.getState().toggle();
+          }
+          return;
+        case "go-back":
+          nav.back();
+          return;
+        case "go-forward":
+          nav.forward?.();
+          return;
+        case "go-inbox":
+          nav.push(p.inbox());
+          return;
+        case "go-my-issues":
+          nav.push(p.myIssues());
+          return;
+        case "go-issues":
+          nav.push(p.issues());
+          return;
+        case "go-projects":
+          nav.push(p.projects());
+          return;
+        case "go-agents":
+          if (!isGuest) nav.push(p.agents());
+          return;
+        case "go-runtimes":
+          if (!isGuest) nav.push(p.runtimes());
+          return;
+        case "open-daemon-panel":
+          nav.push(`${p.settings()}?tab=daemon`);
+          return;
+        case "open-daemon-logs":
+          openLogs();
+          return;
+        case "open-updates-settings":
+          nav.push(`${p.settings()}?tab=updates`);
+          return;
+      }
+    });
+  }, []);
+
+  return workspace?.id ? (
+    <DesktopGuestRoleSync workspaceId={workspace.id} guestRef={guestRef} />
+  ) : null;
+}
+
+/**
+ * Feeds active local-daemon tasks from the workspace's already-cached agent
+ * task snapshot to the main process so the Menu Bar / System Tray dropdown
+ * lets users inspect running tasks and jump straight to the corresponding tab.
+ */
+function DesktopTrayTasksBridge({ slug }: { slug: string }) {
+  const workspace = useCurrentWorkspace();
+  const wsId = workspace?.id ?? "";
+  const [localDaemonId, setLocalDaemonId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    void window.daemonAPI?.getStatus?.().then((status) => {
+      if (mounted) setLocalDaemonId(status.daemonId ?? null);
+    });
+    const unsubscribe = window.daemonAPI?.onStatusChange?.((status) => {
+      setLocalDaemonId(status.daemonId ?? null);
+    });
+    return () => {
+      mounted = false;
+      unsubscribe?.();
+    };
+  }, []);
+
+  const { data: snapshot = [] } = useQuery({
+    ...agentTaskSnapshotOptions(wsId),
+    enabled: Boolean(wsId),
+  });
+  const { data: agents = [] } = useQuery({
+    ...agentListOptions(wsId),
+    enabled: Boolean(wsId),
+  });
+  const { data: runtimes = [] } = useQuery({
+    ...runtimeListOptions(wsId),
+    enabled: Boolean(wsId),
+  });
+
+  const activeTasks = useMemo<TrayActiveTaskSummary[]>(
+    () =>
+      wsId
+        ? selectLocalDaemonTrayTasks({
+            slug,
+            localDaemonId,
+            snapshot,
+            agents,
+            runtimes,
+          })
+        : [],
+    [wsId, slug, localDaemonId, snapshot, agents, runtimes],
+  );
+
+  const lastSerializedRef = useRef<string>("");
+  useEffect(() => {
+    const serialized = JSON.stringify(activeTasks);
+    if (serialized === lastSerializedRef.current) return;
+    lastSerializedRef.current = serialized;
+    window.desktopAPI.reportTrayActiveTasks?.(activeTasks);
+  }, [activeTasks]);
+
+  useEffect(() => {
+    return () => {
+      lastSerializedRef.current = "";
+      window.desktopAPI.reportTrayActiveTasks?.([]);
+    };
+  }, []);
+
+  return null;
+}
+
+function DesktopDaemonLogsDialog({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const [status, setStatus] = useState<DaemonStatus>({ state: "stopped" });
+
+  useEffect(() => {
+    if (!open) return;
+    let mounted = true;
+    void window.daemonAPI?.getStatus?.().then((s) => {
+      if (mounted) setStatus(s);
+    });
+    const unsub = window.daemonAPI?.onStatusChange?.((s) => setStatus(s));
+    return () => {
+      mounted = false;
+      unsub?.();
+    };
+  }, [open]);
+
+  if (!open) return null;
+  return (
+    <DaemonPanel
+      open={open}
+      onOpenChange={onOpenChange}
+      status={status}
+      runtimeCount={status.agents?.length ?? 0}
+    />
+  );
+}
+
 export function DesktopShell() {
   useInternalLinkHandler();
   useNativeNavigationGestures();
   useNavigationInputBindings();
+  const [daemonLogsOpen, setDaemonLogsOpen] = useState(false);
 
   // Reactive read of current workspace slug from the platform singleton.
   // On first mount, it is null until WorkspaceRouteLayout (inside the tab
@@ -380,9 +815,24 @@ export function DesktopShell() {
   }, [inboxDockEnabled, temporaryDockWorkspace, setInboxDockOpen]);
   const [headerSlot, setHeaderSlot] = useState<HTMLDivElement | null>(null);
 
+  const { workspaceV1, v1LayoutEnabled: v1Enabled } = useV1LayoutOverride(resolvedWorkspace);
+  const isV1Shell = Boolean(slug && v1Enabled);
   const renderedPathname = useRenderedRouteStore((s) => s.pathname);
   const liworkMonitorEnabled = useDesktopPrefsStore((s) => s.liworkMonitorEnabled);
   const performanceMonitorEnabled = useDesktopPrefsStore((s) => s.performanceMonitorEnabled);
+
+  const hub = agentStatusHubEnabled
+    ? <AgentStatusHub compact onOpenUnread={openHubUnread} onOpenAgent={openHubAgent} />
+    : null;
+  const monitorItems = slug && <>
+    {liworkMonitorEnabled && <LiworkRailItem slug={slug} />}
+    {performanceMonitorEnabled && <PerformanceRailItem slug={slug} />}
+  </>;
+  const v1Footer = <>
+    <ul className="flex flex-wrap items-center justify-center">{monitorItems}</ul>
+    {hub}
+    <UpdateRailEntry />
+  </>;
 
   return (
     <DesktopNavigationProvider>
@@ -396,6 +846,7 @@ export function DesktopShell() {
           window-level overlay (new-workspace flow) triggered by
           IndexRedirect, not a route. */}
       <WorkspaceSlugProvider slug={slug}>
+        <ProjectActivityProvider>
         <DesktopInboxBridge />
         <div className="flex h-screen">
           {/* The wrapper alone paints the frame: a second fill under it would
@@ -413,60 +864,130 @@ export function DesktopShell() {
               50px under this one (MUL-6218). */}
           <SidebarProvider
             hasExternalTrigger
+            compactBreakpoint={v1Enabled ? 901 : undefined}
             className="flex-1 bg-app-shell [--sidebar-wrapper-fill:var(--app-shell)]"
           >
-            <AppShellProvider renderedPathname={renderedPathname}>
-              <PersistentPinsProvider>
-              <ShellRouteDataPrefetch>
-                {slug && <GlobalShortcuts />}
-                {slug && <WindowToolbar />}
-                {slug && (
-                  <DesktopRail slug={slug} dockEnabled={inboxDockEnabled} hub={agentStatusHubEnabled ? <AgentStatusHub compact onOpenUnread={openHubUnread} onOpenAgent={openHubAgent} /> : null} />
-                )}
-                {slug && <CompactNavSheet globalActions={false} hiddenSpaces={inboxDockEnabled ? ["chat"] : []} extraItems={<>{liworkMonitorEnabled && <LiworkRailItem slug={slug} />}{performanceMonitorEnabled && <PerformanceRailItem slug={slug} />}</>} bottomSlot={agentStatusHubEnabled ? <AgentStatusHub compact onOpenUnread={openHubUnread} onOpenAgent={openHubAgent} /> : null} />}
-                {/* Right side: header + content card */}
-                <div className="flex flex-1 min-w-0 flex-col">
-                  <MainTopBar railMounted={Boolean(slug)} headerSlotRef={setHeaderSlot} chatDockVisible={chatDockVisible} />
-                  <MainCanvas railMounted={Boolean(slug)} showWorkspaceLoading={!slug}>
-                    {/* Same indicator, same anchor as web: DashboardLayout puts
-                        it at the top of the content column, and this is
-                        desktop's equivalent relative/overflow-hidden box.
-                        Desktop used to have no navigation feedback at all — a
-                        click just froze until the destination committed
-                        (MUL-6404). */}
-                    <NavigationProgress />
-                    <LightweightInboxProvider value={{ enabled: lightweightInboxEnabled, replyLimit: lightweightInboxReplyLimit }}><MaybeEmbeddedGuestHost headerTarget={singleTabMode ? headerSlot : null}><DesktopInboxDockLayout
-                      overlays={slug && (
+            <UpdatePromptProvider>
+              <AppShellProvider
+                renderedPathname={renderedPathname}
+                v1Enabled={v1Enabled}
+                workspaceV1={workspaceV1}
+              >
+                <PersistentPinsProvider dockEnabled={inboxDockEnabled}>
+                <ShellRouteDataPrefetch>
+                  {slug && <GlobalShortcuts />}
+                  {slug && <PreferenceSaveFailureToast />}
+                  {slug && (
+                    <DesktopAppMenuBridge
+                      slug={slug}
+                      onOpenDaemonLogs={() => setDaemonLogsOpen(true)}
+                    />
+                  )}
+                  {slug && <DesktopTrayTasksBridge slug={slug} />}
+                  {/* Keep one stable tree around MainCanvas/TabContent so
+                      toggling v1 <-> classic only swaps surrounding chrome
+                      without unmounting the active page or dropping drafts. */}
+                  <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                    {isV1Shell ? <DesktopV1TopBar headerSlotRef={setHeaderSlot} /> : null}
+                    <div className="flex min-h-0 min-w-0 flex-1">
+                      {isV1Shell ? (
                         <>
-                          <FloatingChat placement="top" />
-                          <StarPrompt />
-                          <WhatsNewDeck />
+                          <V1Sidebar
+                            flushTop
+                            showCollapseButton={false}
+                            footerSlot={v1Footer}
+                          />
+                          <V1CompactNavSheet footerSlot={v1Footer} />
+                        </>
+                      ) : (
+                        <>
+                          {slug && <WindowToolbar />}
+                          {/* Hold the rail footprint while the workspace resolves.
+                              Otherwise the tab strip moves first and its animated
+                              toolbar inset catches up one frame later. */}
+                          {!slug && (
+                            <div aria-hidden className="hidden shrink-0 md:block" style={{ width: RAIL_WIDTH }} />
+                          )}
+                          {slug && (
+                            <DesktopRail extraItems={monitorItems} dockEnabled={inboxDockEnabled} hub={hub} />
+                          )}
+                          {slug && (
+                            <CompactNavSheet
+                              globalActions={false}
+                              hiddenSpaces={inboxDockEnabled ? ["chat"] : []}
+                              extraItems={monitorItems}
+                              bottomSlot={hub}
+                              railFooterSlot={<UpdateRailEntry />}
+                            />
+                          )}
                         </>
                       )}
-                      onChatVisibleChange={setChatDockVisible}
-                      enabled={inboxDockEnabled || temporaryDockVisible}
-                      workspaceId={resolvedWorkspace?.id ?? null}
-                      workspaceSlug={resolvedWorkspace?.slug ?? null}
-                      openRequest={dockRequest}
-                      agentRequest={agentDockRequest}
-                      onAgentRequestHandled={handleAgentDockRequest}
-                      onRequestHandled={handleDockRequest}
-                      onTemporaryClose={temporaryDockVisible ? closeTemporaryDock : undefined}
-                    >
-                      <PageHeaderPortalProvider value={singleTabMode ? headerSlot : null}>
-                        <TabContent />
-                      </PageHeaderPortalProvider>
-                    </DesktopInboxDockLayout></MaybeEmbeddedGuestHost></LightweightInboxProvider>
-                  </MainCanvas>
-                </div>
-              </ShellRouteDataPrefetch>
-              </PersistentPinsProvider>
-            </AppShellProvider>
+                      {/* Classic top bar and the shared content card. */}
+                      <div className="flex min-w-0 flex-1 flex-col">
+                        {!isV1Shell ? <MainTopBar railMounted={Boolean(slug)} headerSlotRef={setHeaderSlot} chatDockVisible={chatDockVisible} /> : null}
+                        <MainCanvas
+                          railMounted={Boolean(slug)}
+                          showWorkspaceLoading={!slug}
+                          v1={isV1Shell}
+                          leadingSlot={
+                            isV1Shell ? (
+                              <>
+                                <KeptRowsRelease />
+                                <V1DocsTreeColumn />
+                              </>
+                            ) : null
+                          }
+                        >
+                          {/* Same indicator, same anchor as web: DashboardLayout puts
+                              it at the top of the content column, and this is
+                              desktop's equivalent relative/overflow-hidden box.
+                              Desktop used to have no navigation feedback at all — a
+                              click just froze until the destination committed
+                              (MUL-6404). */}
+                          <NavigationProgress />
+                          {slug && <WorkspaceTrialNotices />}
+                          <LightweightInboxProvider value={{ enabled: lightweightInboxEnabled, replyLimit: lightweightInboxReplyLimit }}><MaybeEmbeddedGuestHost headerTarget={singleTabMode ? headerSlot : null}><DesktopInboxDockLayout
+                            overlays={slug && (
+                              <>
+                                {!isV1Shell && <FloatingChat placement="top" />}
+                                <UpdatePromptCornerCard />
+                                <LayoutTour />
+                                <StarPrompt />
+                                <WhatsNewDeck />
+                              </>
+                            )}
+                            onChatVisibleChange={setChatDockVisible}
+                            enabled={inboxDockEnabled || temporaryDockVisible}
+                            workspaceId={resolvedWorkspace?.id ?? null}
+                            workspaceSlug={resolvedWorkspace?.slug ?? null}
+                            openRequest={dockRequest}
+                            agentRequest={agentDockRequest}
+                            onAgentRequestHandled={handleAgentDockRequest}
+                            onRequestHandled={handleDockRequest}
+                            onTemporaryClose={temporaryDockVisible ? closeTemporaryDock : undefined}
+                          >
+                            <PageHeaderPortalProvider value={singleTabMode ? headerSlot : null}>
+                              <TabContent />
+                            </PageHeaderPortalProvider>
+                          </DesktopInboxDockLayout></MaybeEmbeddedGuestHost></LightweightInboxProvider>
+                        </MainCanvas>
+                      </div>
+                    </div>
+                  </div>
+                </ShellRouteDataPrefetch>
+                </PersistentPinsProvider>
+              </AppShellProvider>
+            </UpdatePromptProvider>
           </SidebarProvider>
         </div>
         {slug && <ModalRegistry />}
         {slug && <SearchCommand />}
+        <DesktopDaemonLogsDialog
+          open={daemonLogsOpen}
+          onOpenChange={setDaemonLogsOpen}
+        />
         <WindowOverlay />
+        </ProjectActivityProvider>
       </WorkspaceSlugProvider>
     </DesktopNavigationProvider>
   );

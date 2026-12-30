@@ -7,7 +7,8 @@ const data = vi.hoisted(() => ({ desktop: vi.fn(), liwork: vi.fn(), monitor: vi.
 vi.mock("@multica/core/auth", () => ({
   useAuthStore: (selector: (state: unknown) => unknown) => selector({ status: "authenticated", user: { id: "user" } }),
 }));
-vi.mock("@multica/core/paths", () => ({ useCurrentWorkspace: () => ({ id: "ws", slug: "team" }), useWorkspacePaths: () => ({ agentDetail: (id: string) => `/team/agents/${id}` }), paths: { workspace: (slug: string) => ({ issueDetail: (id: string) => `/${slug}/issues/${id}` }) } }));
+vi.mock("@multica/core/paths", () => ({
+  issueRouteRef: ({ id, identifier }: { id: string; identifier: string }) => identifier || id, useCurrentWorkspace: () => ({ id: "ws", slug: "team" }), useWorkspacePaths: () => ({ agentDetail: (id: string) => `/team/agents/${id}` }), paths: { workspace: (slug: string) => ({ issueDetail: (id: string) => `/${slug}/issues/${id}` }) } }));
 vi.mock("@multica/core/api", async (importOriginal) => ({
   ...await importOriginal<typeof import("@multica/core/api")>(),
   api: {

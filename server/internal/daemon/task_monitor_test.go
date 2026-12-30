@@ -13,10 +13,65 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/multica-ai/multica/server/pkg/agent"
+	"github.com/multica-ai/multica/server/pkg/awakeclock"
 )
+
+func TestMonitorExplicitSleep(t *testing.T) {
+	for _, wake := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			d := new(Daemon)
+			rec := newTaskPhaseRecorder(nil, time.Now)
+			defer d.attachMonitor(Task{ID: "sleep"}, "codex", rec)()
+			ctx := withTaskPhaseRecorder(t.Context(), rec)
+			start := awakeclock.Now()
+			deadline := start + 10*time.Minute
+			end := deadline
+			if wake {
+				end = start + 6*time.Minute
+			}
+			messages := make(chan agent.Message)
+			results := make(chan agent.Result, 1)
+			backend := sessionBackend{session: &agent.Session{
+				Messages: messages, Result: results,
+				SleepActivity: func() (time.Duration, time.Duration, bool) {
+					if wake && awakeclock.Now() >= end {
+						return end, deadline, false
+					}
+					return start, deadline, true
+				},
+			}}
+			go func() {
+				if _, _, err := d.executeAndDrain(ctx, backend, "test", agent.ExecOptions{}, slog.Default(), "sleep", "", new(atomic.Int32)); err != nil {
+					t.Errorf("drain: %v", err)
+				}
+			}()
+			synctest.Wait()
+			check := func(inactive time.Duration, idle bool) {
+				t.Helper()
+				row := rec.monitor.snapshot(time.Now(), true)
+				if row.Stage != "running" || row.InactiveMs != inactive.Milliseconds() || slices.Contains(row.Alerts, "idle") != idle {
+					t.Errorf("wake=%v want inactive=%s idle=%v, got %+v", wake, inactive, idle, row)
+				}
+			}
+			time.Sleep(5 * time.Minute)
+			check(0, false)
+			time.Sleep(end - awakeclock.Now() + 4*time.Minute)
+			check(4*time.Minute, false)
+			time.Sleep(time.Minute)
+			check(5*time.Minute, true)
+			close(messages)
+			results <- agent.Result{Status: "completed"}
+			synctest.Wait()
+			if rec.monitor.sleepActivity != nil {
+				t.Error("completed session still affects the task monitor")
+			}
+		})
+	}
+}
 
 func TestMonitorDrainAndCodexSelection(t *testing.T) {
 	d, _ := newTranscriptRecorder(t)

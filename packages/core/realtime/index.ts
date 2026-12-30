@@ -1,5 +1,7 @@
-export { WSProvider, WSContextBridge, useWS } from "./provider";
-export type { WSProviderProps, WSContextValue, WSStatus } from "./provider";
+export { WSProvider, WSContextBridge, useWS, useOptionalWS, collabUrlFromWsUrl } from "./provider";
+export type { WSProviderProps, WSStatus } from "./provider";
+export type { WSContextValue } from "./context";
 export { useWSEvent, useWSReconnect, useWSStatus } from "./hooks";
-export { useRealtimeSync, removeChatMessageFromCaches } from "./use-realtime-sync";
+export { useTaskMessageSubscription } from "./task-message-subscription";
+export { resolveInboxSourceSlug, useRealtimeSync, removeChatMessageFromCaches } from "./use-realtime-sync";
 export type { RealtimeSyncStores } from "./use-realtime-sync";
